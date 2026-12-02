@@ -251,9 +251,26 @@ void MainWindow::createProjectUnionMenu()
  *******************************************************************************************************************/
 void MainWindow::showLibraryMenu(const QPoint &pos)
 {
-    QTreeWidgetItem *currentItem = m_ui->treeLibs->currentItem();
-    if(currentItem && currentItem->data(0, RoleType).toInt() == ItemPdkRoot) {
+    // Decide from the click position — currentItem can still be a PDK after
+    // clicking empty background, which previously hid "Add New..." entirely.
+    QTreeWidgetItem *clickedItem = m_ui->treeLibs->itemAt(pos);
+    QTreeWidgetItem *currentItem = clickedItem;
+
+    if(!clickedItem) {
+        // Empty area: drop stale PDK/library selection so the project menu shows.
+        m_ui->treeLibs->clearSelection();
+        m_ui->treeLibs->setCurrentItem(nullptr);
+        clearLibrarySelectionDependentViews();
+    } else if(clickedItem->data(0, RoleType).toInt() == ItemPdkRoot) {
         QMenu *menu = new QMenu(this);
+
+        QAction *addLib = new QAction(tr("&Add New..."), this);
+        addLib->setIcon(QIcon(":/icons/category.svg"));
+        addLib->setStatusTip(tr("Add a library directory, or a PDK if .door-pdk.json / Open-PDK layout is present."));
+        connect(addLib, &QAction::triggered, this, &MainWindow::addNewProject);
+        menu->addAction(addLib);
+        menu->addSeparator();
+
         QAction *infoAct = new QAction(tr("&Info"), this);
         connect(infoAct, &QAction::triggered, this, [this, currentItem]() {
             const QString path = currentItem->data(0, RolePdkPath).toString();
@@ -308,16 +325,19 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
             }
         });
         menu->addAction(removeAct);
-        menu->popup(m_ui->treeLibs->mapToGlobal(pos));
+        menu->exec(m_ui->treeLibs->mapToGlobal(pos));
+        delete menu;
         return;
-    }
-    if(currentItem && currentItem->childCount()) {
+    } else if(clickedItem->childCount()) {
         createProjectUnionMenu();
         return;
     }
 
-    QMouseEvent event(QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-    mousePressEvent(&event);
+    if(clickedItem) {
+        QMouseEvent event(QEvent::MouseButtonPress, pos, Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
+        mousePressEvent(&event);
+        currentItem = m_ui->treeLibs->currentItem();
+    }
 
     QMenu *menu = new QMenu(this);
 

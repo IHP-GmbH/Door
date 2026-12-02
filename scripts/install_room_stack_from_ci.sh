@@ -498,7 +498,8 @@ bin_name_for_tool() {
     qucs) echo qucs-s ;;
     xschem) echo xschem ;;
     klayout) echo klayout ;;
-    emstudio) echo emstudio ;;
+    # Match the CI launcher name (EMStudio → EMStudio.bin); do not also ship emstudio.
+    emstudio) echo EMStudio ;;
     *) echo "$1" ;;
   esac
 }
@@ -516,7 +517,8 @@ tool_is_installed() {
   fi
   bin="${BIN_DIR:-$INSTALL_PREFIX/bin}/$(bin_name_for_tool "$tool")"
   [[ -e "$bin" ]] && return 0
-  if [[ "$tool" == "emstudio" && -e "${BIN_DIR:-$INSTALL_PREFIX/bin}/EMStudio" ]]; then
+  # Legacy lowercase launcher from older installers.
+  if [[ "$tool" == "emstudio" && -e "${BIN_DIR:-$INSTALL_PREFIX/bin}/emstudio" ]]; then
     return 0
   fi
   return 1
@@ -555,10 +557,11 @@ delete_one_tool() {
     rm -f "$bin"
   fi
   if [[ "$tool" == "emstudio" ]]; then
-    local em_alt="${BIN_DIR:-$INSTALL_PREFIX/bin}/EMStudio"
-    if [[ -e "$em_alt" || -L "$em_alt" ]]; then
-      info "Removing launcher $em_alt"
-      rm -f "$em_alt"
+    # Older installs also created a lowercase duplicate.
+    local em_legacy="${BIN_DIR:-$INSTALL_PREFIX/bin}/emstudio"
+    if [[ -e "$em_legacy" || -L "$em_legacy" ]]; then
+      info "Removing legacy launcher $em_legacy"
+      rm -f "$em_legacy"
     fi
   fi
 }
@@ -894,7 +897,7 @@ run_self_test() {
   INSTALL_PREFIX="/tmp/room-prefix-test"
   assert_eq "$(tool_payload_dir door)" "/tmp/room-prefix-test/lib/room-stack/door" "payload dir layout"
   assert_eq "$(bin_name_for_tool qucs)" "qucs-s" "qucs bin name"
-  assert_eq "$(bin_name_for_tool emstudio)" "emstudio" "emstudio bin name"
+  assert_eq "$(bin_name_for_tool emstudio)" "EMStudio" "emstudio bin name"
 
   # discover_installed_tools: seed fake installs
   rm -rf /tmp/room-prefix-test
@@ -1573,10 +1576,9 @@ repair_installed_tool() {
       if [[ -f "$(dirname "$exe")/EMStudio.bin" ]]; then
         chmod +x "$(dirname "$exe")/EMStudio.bin"
       fi
-      link_into_bin "$exe" emstudio
-      if [[ "$(basename "$exe")" != "emstudio" ]]; then
-        link_into_bin "$exe" EMStudio
-      fi
+      link_into_bin "$exe" EMStudio
+      # Drop legacy lowercase duplicate from older installs.
+      rm -f "${BIN_DIR}/emstudio"
       ;;
   esac
 }
@@ -1794,10 +1796,9 @@ install_one() {
       if [[ -f "$(dirname "$exe")/EMStudio.bin" ]]; then
         chmod +x "$(dirname "$exe")/EMStudio.bin"
       fi
-      link_into_bin "$exe" emstudio
-      if [[ "$(basename "$exe")" != "emstudio" ]]; then
-        link_into_bin "$exe" EMStudio
-      fi
+      link_into_bin "$exe" EMStudio
+      # Drop legacy lowercase duplicate from older installs.
+      rm -f "${BIN_DIR}/emstudio"
       ;;
   esac
 }
@@ -1929,8 +1930,8 @@ seed_door_settings() {
   qucs_bin="$(resolve_seed_bin qucs-s "$qucs_p" || true)"
   xschem_bin="$(resolve_seed_bin xschem "$xschem_p" || true)"
   klayout_bin="$(resolve_seed_bin klayout "$klayout_p" || true)"
-  em_bin="$(resolve_seed_bin emstudio "$em_p" || true)"
-  [[ -n "$em_bin" ]] || em_bin="$(resolve_seed_bin EMStudio "$em_p" || true)"
+  em_bin="$(resolve_seed_bin EMStudio "$em_p" || true)"
+  [[ -n "$em_bin" ]] || em_bin="$(resolve_seed_bin emstudio "$em_p" || true)"
 
   # Prefer xschem as primary Schematic path when both exist (matches common Door setups).
   if [[ -n "$xschem_bin" ]]; then
