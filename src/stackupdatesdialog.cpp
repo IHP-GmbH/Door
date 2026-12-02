@@ -5,7 +5,10 @@
 #include "view_tools.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QDirIterator>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QGridLayout>
@@ -16,10 +19,14 @@
 #include <QMessageBox>
 #include <QNetworkRequest>
 #include <QProcessEnvironment>
+#include <QProgressDialog>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QSslSocket>
 #include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTextStream>
 #include <QTimer>
 #include <QUrl>
 
@@ -619,7 +626,7 @@ void StackUpdatesDialog::runNextLatest()
     if (m_latestIndex < 0) {
         m_ui->lblStatus->setText(
             tr("Latest = newest non-expired GitHub Actions artifact (or Room HEAD). "
-               "Update download is not wired yet."));
+               "Update installs into %%LOCALAPPDATA%%\\Door\\room-stack\\."));
         return;
     }
 
@@ -794,6 +801,7 @@ void StackUpdatesDialog::handleLatestPayload(const QByteArray &body, int httpSta
     QString artId;
     QString created;
     QString headSha;
+    qint64 sizeBytes = 0;
     if (doc.isObject()) {
         const QJsonArray arts = doc.object().value(QStringLiteral("artifacts")).toArray();
         for (const QJsonValue &v : arts) {
@@ -807,6 +815,7 @@ void StackUpdatesDialog::handleLatestPayload(const QByteArray &body, int httpSta
                           .toObject()
                           .value(QStringLiteral("head_sha"))
                           .toString();
+            sizeBytes = a.value(QStringLiteral("size_in_bytes")).toVariant().toLongLong();
             if (!artId.isEmpty()) {
                 break;
             }
@@ -823,17 +832,20 @@ void StackUpdatesDialog::handleLatestPayload(const QByteArray &body, int httpSta
         applyLatestResult(idx, {}, {}, tr("no artifact yet (%1)").arg(m_rows[idx].artifactName));
         return;
     }
-    applyLatestResult(idx, artId, created, {}, headSha);
+    applyLatestResult(idx, artId, created, {}, headSha, sizeBytes);
 }
 
 void StackUpdatesDialog::applyLatestResult(int index, const QString &artifactId,
                                            const QString &createdAt, const QString &error,
-                                           const QString &ciHeadSha)
+                                           const QString &ciHeadSha, qint64 sizeBytes)
 {
     if (index < 0 || index >= m_rows.size()) {
         return;
     }
     m_rows[index].latestPending = false;
+    m_rows[index].latestArtifactId.clear();
+    m_rows[index].latestCreatedAt.clear();
+    m_rows[index].latestSizeBytes = 0;
 
     if (!error.isEmpty()) {
         // Show the reason in-cell (was only a tooltip "—", which looked like a blank failure).
@@ -851,6 +863,8 @@ void StackUpdatesDialog::applyLatestResult(int index, const QString &artifactId,
     bool updateAvailable = false;
 
     if (m_rows[index].id == QStringLiteral("room")) {
+        m_rows[index].latestArtifactId = artifactId;
+        m_rows[index].latestCreatedAt = createdAt;
         const QString localSha = readLocalGitShortSha(m_rows[index].path);
         text = artifactId; // short SHA
         if (!date.isEmpty()) {
@@ -868,35 +882,57 @@ void StackUpdatesDialog::applyLatestResult(int index, const QString &artifactId,
             tip = tr("Room HEAD on GitHub");
             updateAvailable = !artifactId.isEmpty();
         }
-    } else if (!m_rows[index].installedArtifactId.isEmpty()
-               && m_rows[index].installedArtifactId == artifactId) {
-        text = date.isEmpty() ? tr("up to date") : tr("%1 (up to date)").arg(date);
-        tip = tr("artifact_id=%1").arg(artifactId);
-        upToDate = true;
-    } else if (!m_rows[index].installedArtifactId.isEmpty()) {
-        text = date.isEmpty() ? tr("update available") : tr("%1 (newer)").arg(date);
-        tip = tr("installed artifact_id=%1 → latest=%2")
-                  .arg(m_rows[index].installedArtifactId, artifactId);
-        updateAvailable = true;
     } else {
+        m_rows[index].latestArtifactId = artifactId;
+        m_rows[index].latestCreatedAt = createdAt;
+        m_rows[index].latestSizeBytes = sizeBytes;
         text = date.isEmpty() ? artifactId : date;
-        tip = tr("CI artifact %1 (id=%2)").arg(m_rows[index].artifactName, artifactId);
+        tip = tr("CI artifact %1 (id=%2%3)")
+                  .arg(m_rows[index].artifactName, artifactId,
+                       sizeBytes > 0
+                           ? QStringLiteral(", %1 MB").arg(double(sizeBytes) / (1024.0 * 1024.0), 0, 'f', 1)
+                           : QString());
 
-        const QString localSha = readLocalGitShortSha(m_rows[index].path);
-        const QString ciShort = ciHeadSha.left(7);
-        if (!localSha.isEmpty() && !ciShort.isEmpty() && localSha == ciShort) {
-            text += QStringLiteral(" · ") + tr("up to date");
-            tip = tr("Local git %1 matches CI").arg(localSha);
+        if (!m_rows[index].installedArtifactId.isEmpty()
+            && m_rows[index].installedArtifactId == artifactId) {
+            text = date.isEmpty() ? tr("up to date") : tr("%1 (up to date)").arg(date);
+            tip = tr("artifact_id=%1").arg(artifactId);
             upToDate = true;
-        } else if (isLocalDevBuild(m_rows[index].id, m_rows[index].path)) {
-            // Source-tree binary (e.g. Door/build-mingw) — treat as current; no CI reinstall.
-            text += QStringLiteral(" · ") + tr("local build");
-            tip = tr("Running from local source tree%1 — Update not needed.")
-                      .arg(localSha.isEmpty() ? QString()
-                                              : QStringLiteral(" (%1)").arg(localSha));
-            upToDate = true;
+        } else if (!m_rows[index].installedArtifactId.isEmpty()) {
+            text = date.isEmpty() ? tr("update available") : tr("%1 (newer)").arg(date);
+            tip = tr("installed artifact_id=%1 → latest=%2")
+                      .arg(m_rows[index].installedArtifactId, artifactId);
+            updateAvailable = true;
         } else {
-            updateAvailable = !artifactId.isEmpty();
+            const QString localSha = readLocalGitShortSha(m_rows[index].path);
+            const QString ciShort = ciHeadSha.left(7);
+            if (isLocalDevBuild(m_rows[index].id, m_rows[index].path)) {
+                // Dev tree can still install the CI portable into room-stack
+                // (Door then quits and relaunches the new binary).
+                text += QStringLiteral(" · ") + tr("local build");
+                if (!localSha.isEmpty() && !ciShort.isEmpty() && localSha == ciShort) {
+                    tip = tr("Local git %1 matches CI. Update installs portable%2.")
+                              .arg(localSha,
+                                   m_rows[index].id == QStringLiteral("door")
+                                       ? tr(" and restarts Door")
+                                       : QString());
+                } else {
+                    tip = tr("Local source tree%1. Update installs CI portable to room-stack%2.")
+                              .arg(localSha.isEmpty()
+                                       ? QString()
+                                       : QStringLiteral(" (%1)").arg(localSha),
+                                   m_rows[index].id == QStringLiteral("door")
+                                       ? tr(" and restarts Door")
+                                       : QString());
+                }
+                updateAvailable = !artifactId.isEmpty();
+            } else if (!localSha.isEmpty() && !ciShort.isEmpty() && localSha == ciShort) {
+                text += QStringLiteral(" · ") + tr("up to date");
+                tip = tr("Local git %1 matches CI").arg(localSha);
+                upToDate = true;
+            } else {
+                updateAvailable = !artifactId.isEmpty();
+            }
         }
     }
 
@@ -905,7 +941,8 @@ void StackUpdatesDialog::applyLatestResult(int index, const QString &artifactId,
         setUpdateEnabled(index, false, tip.isEmpty() ? tr("Already on the latest build.") : tip);
     } else if (updateAvailable) {
         setUpdateEnabled(index, true,
-                         tr("Download/install from CI is not wired yet."));
+                         tip.isEmpty() ? tr("Download CI artifact and install into room-stack.")
+                                       : tip);
     } else {
         setUpdateEnabled(index, false, tip);
     }
@@ -1002,11 +1039,105 @@ void StackUpdatesDialog::onRefreshClicked()
 
 void StackUpdatesDialog::onUpdateAllClicked()
 {
-    QMessageBox::information(
-        this, tr("Check for updates"),
-        tr("CI download/install is not implemented yet.\n"
-           "On Linux use install_room_stack_from_ci.sh --update.\n"
-           "Latest column already queries GitHub Actions artifacts."));
+    QVector<int> targets;
+    for (int i = 0; i < m_rows.size(); ++i) {
+        if (m_rows[i].updateButton && m_rows[i].updateButton->isEnabled()) {
+            targets.append(i);
+        }
+    }
+    if (targets.isEmpty()) {
+        QMessageBox::information(this, tr("Update all"), tr("Nothing to update."));
+        return;
+    }
+
+    QProgressDialog progress(tr("Updating tools…"), tr("Cancel"), 0, targets.size(), this);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setValue(0);
+
+    QStringList okList;
+    QStringList failList;
+    QString doorNewExe;
+    bool anyRetarget = false;
+    for (int n = 0; n < targets.size(); ++n) {
+        if (progress.wasCanceled()) {
+            break;
+        }
+        const int index = targets[n];
+        progress.setLabelText(tr("Updating %1…").arg(m_rows[index].displayName));
+        progress.setValue(n);
+        QCoreApplication::processEvents();
+
+        QString err;
+        QString resultPath;
+        if (installToolUpdate(index, &progress, &err, &resultPath)) {
+            okList << m_rows[index].displayName;
+            if (m_rows[index].id == QStringLiteral("door")) {
+                doorNewExe = resultPath;
+                m_rows[index].path = resultPath;
+                if (m_rows[index].pathLabel) {
+                    m_rows[index].pathLabel->setText(QDir::toNativeSeparators(resultPath));
+                    m_rows[index].pathLabel->setStyleSheet(QString());
+                }
+            } else if (m_rows[index].id != QStringLiteral("room")) {
+                // End-user installs: retarget Settings → new binary.
+                // Local builds: install into room-stack but keep Settings paths.
+                if (shouldRetargetSettings(m_rows[index].id, m_rows[index].path)) {
+                    applyInstalledToolPath(m_rows[index].id, resultPath);
+                    anyRetarget = true;
+                    m_rows[index].path = resultPath;
+                    if (m_rows[index].pathLabel) {
+                        m_rows[index].pathLabel->setText(QDir::toNativeSeparators(resultPath));
+                        m_rows[index].pathLabel->setStyleSheet(QString());
+                    }
+                }
+            }
+            m_rows[index].installedArtifactId = m_rows[index].latestArtifactId;
+            setUpdateEnabled(index, false, tr("Installed."));
+            const QString date = shortDate(m_rows[index].latestCreatedAt);
+            setLatestText(index,
+                          date.isEmpty() ? tr("up to date") : tr("%1 (up to date)").arg(date),
+                          m_rows[index].id == QStringLiteral("room")
+                              ? tr("Room HEAD pulled")
+                              : tr("artifact_id=%1").arg(m_rows[index].latestArtifactId));
+        } else if (!progress.wasCanceled()) {
+            failList << QStringLiteral("%1: %2").arg(m_rows[index].displayName, err);
+        }
+    }
+    progress.setValue(targets.size());
+    if (anyRetarget) {
+        persistToolSettings();
+    }
+    refreshUpdateAllEnabled();
+
+    if (!doorNewExe.isEmpty() && failList.isEmpty()) {
+        QString relaunchErr;
+        if (!scheduleDoorRelaunch(doorNewExe, QString(), &relaunchErr)) {
+            QMessageBox::warning(
+                this, tr("Update all"),
+                tr("Installed Door to:\n%1\n\nCould not schedule restart:\n%2")
+                    .arg(doorNewExe, relaunchErr));
+            return;
+        }
+        QMessageBox::information(
+            this, tr("Update all"),
+            tr("Updated: %1.\n\nDoor will restart from the new build now.")
+                .arg(okList.join(QStringLiteral(", "))));
+        QCoreApplication::quit();
+        return;
+    }
+
+    QString msg;
+    if (!okList.isEmpty()) {
+        msg += tr("Updated: %1.").arg(okList.join(QStringLiteral(", ")));
+    }
+    if (!failList.isEmpty()) {
+        if (!msg.isEmpty()) {
+            msg += QLatin1Char('\n');
+        }
+        msg += tr("Failed:\n%1").arg(failList.join(QLatin1Char('\n')));
+    }
+    QMessageBox::information(this, tr("Update all"), msg.isEmpty() ? tr("Cancelled.") : msg);
 }
 
 void StackUpdatesDialog::onRowUpdateClicked()
@@ -1015,17 +1146,953 @@ void StackUpdatesDialog::onRowUpdateClicked()
     if (!btn) {
         return;
     }
-    const int idx = btn->property("toolIndex").toInt();
-    QString name = (idx >= 0 && idx < m_rows.size()) ? m_rows[idx].displayName : tr("tool");
+    const int index = btn->property("toolIndex").toInt();
+    if (index < 0 || index >= m_rows.size()) {
+        return;
+    }
+
 #ifdef Q_OS_WIN
-    if (idx >= 0 && idx < m_rows.size() && m_rows[idx].id == QStringLiteral("xschem")) {
+    if (m_rows[index].id == QStringLiteral("xschem")) {
         QMessageBox::information(
-            this, tr("Update %1").arg(name),
+            this, tr("Update %1").arg(m_rows[index].displayName),
             tr("Xschem has no native Windows portable bundle yet. Use WSL or a Linux host."));
         return;
     }
 #endif
-    QMessageBox::information(
-        this, tr("Update %1").arg(name),
-        tr("Update for %1 is not wired yet (CI artifact download coming next).").arg(name));
+
+    QProgressDialog progress(tr("Updating %1…").arg(m_rows[index].displayName), tr("Cancel"), 0, 0,
+                             this);
+    progress.setWindowModality(Qt::WindowModal);
+    progress.setMinimumDuration(0);
+    progress.setValue(0);
+    progress.setAutoClose(false);
+    progress.setAutoReset(false);
+    // Determinate bar once download size is known (see waitProcessResponsive).
+    if (m_rows[index].latestSizeBytes > 0) {
+        progress.setRange(0, 1000);
+    }
+    progress.show();
+    QCoreApplication::processEvents();
+
+    QString err;
+    QString resultPath;
+    if (!installToolUpdate(index, &progress, &err, &resultPath)) {
+        if (!progress.wasCanceled()) {
+            QMessageBox::warning(this, tr("Update %1").arg(m_rows[index].displayName), err);
+        }
+        return;
+    }
+
+    bool retargeted = false;
+    if (m_rows[index].id != QStringLiteral("door")
+        && m_rows[index].id != QStringLiteral("room")) {
+        if (shouldRetargetSettings(m_rows[index].id, m_rows[index].path)) {
+            applyInstalledToolPath(m_rows[index].id, resultPath);
+            persistToolSettings();
+            retargeted = true;
+            m_rows[index].path = resultPath;
+            if (m_rows[index].pathLabel) {
+                m_rows[index].pathLabel->setText(QDir::toNativeSeparators(resultPath));
+                m_rows[index].pathLabel->setStyleSheet(QString());
+                m_rows[index].pathLabel->setToolTip(m_rows[index].pathLabel->text());
+            }
+        }
+    } else if (m_rows[index].id == QStringLiteral("door")) {
+        // Door relaunches the new binary; Settings has no Door path entry.
+        m_rows[index].path = resultPath;
+        if (m_rows[index].pathLabel) {
+            m_rows[index].pathLabel->setText(QDir::toNativeSeparators(resultPath));
+            m_rows[index].pathLabel->setToolTip(m_rows[index].pathLabel->text());
+        }
+    }
+
+    m_rows[index].installedArtifactId = m_rows[index].latestArtifactId;
+    setUpdateEnabled(index, false, tr("Installed."));
+    const QString date = shortDate(m_rows[index].latestCreatedAt);
+    setLatestText(index, date.isEmpty() ? tr("up to date") : tr("%1 (up to date)").arg(date),
+                  m_rows[index].id == QStringLiteral("room")
+                      ? tr("Room HEAD pulled")
+                      : tr("artifact_id=%1").arg(m_rows[index].latestArtifactId));
+    refreshUpdateAllEnabled();
+
+    if (m_rows[index].id == QStringLiteral("door")) {
+        QString relaunchErr;
+        if (!scheduleDoorRelaunch(resultPath, QString(), &relaunchErr)) {
+            QMessageBox::warning(
+                this, tr("Update Door"),
+                tr("Door installed to:\n%1\n\nCould not schedule restart:\n%2\n"
+                   "Start it manually from that path.")
+                    .arg(resultPath, relaunchErr));
+            return;
+        }
+        QMessageBox::information(
+            this, tr("Update Door"),
+            tr("Door installed to:\n%1\n\nThis window will close; the new build starts next.")
+                .arg(resultPath));
+        QCoreApplication::quit();
+        return;
+    }
+
+    QString done;
+    if (m_rows[index].id == QStringLiteral("room")) {
+        done = tr("Room updated (git pull --ff-only):\n%1").arg(resultPath);
+    } else {
+        done = tr("%1 installed to:\n%2").arg(m_rows[index].displayName, resultPath);
+        if (retargeted) {
+            done += QLatin1Char('\n')
+                    + tr("Settings → Tools path updated to this install.");
+        } else if (isLocalDevBuild(m_rows[index].id, m_rows[index].path)) {
+            done += QLatin1Char('\n')
+                    + tr("Local build path left unchanged in Settings.");
+        }
+    }
+    QMessageBox::information(this, tr("Update %1").arg(m_rows[index].displayName), done);
+}
+
+QString StackUpdatesDialog::stackInstallRoot() const
+{
+#ifdef Q_OS_WIN
+    const QString local = QString::fromLocal8Bit(qgetenv("LOCALAPPDATA"));
+    if (!local.isEmpty()) {
+        return QDir(local).filePath(QStringLiteral("Door/room-stack"));
+    }
+#endif
+    return QDir::home().filePath(QStringLiteral(".local/lib/room-stack"));
+}
+
+QString StackUpdatesDialog::toolPayloadDir(const QString &toolId) const
+{
+    return QDir(stackInstallRoot()).filePath(toolId);
+}
+
+QString StackUpdatesDialog::expectedBinaryName(const QString &toolId) const
+{
+#ifdef Q_OS_WIN
+    if (toolId == QLatin1String("door")) {
+        return QStringLiteral("door.exe");
+    }
+    if (toolId == QLatin1String("qucs")) {
+        return QStringLiteral("qucs-s.exe");
+    }
+    if (toolId == QLatin1String("klayout")) {
+        return QStringLiteral("klayout.exe");
+    }
+    if (toolId == QLatin1String("emstudio")) {
+        return QStringLiteral("EMStudio.exe");
+    }
+    if (toolId == QLatin1String("xschem")) {
+        return QStringLiteral("xschem.exe");
+    }
+#else
+    if (toolId == QLatin1String("door")) {
+        return QStringLiteral("door");
+    }
+    if (toolId == QLatin1String("qucs")) {
+        return QStringLiteral("qucs-s");
+    }
+    if (toolId == QLatin1String("klayout")) {
+        return QStringLiteral("klayout");
+    }
+    if (toolId == QLatin1String("emstudio")) {
+        return QStringLiteral("EMStudio");
+    }
+    if (toolId == QLatin1String("xschem")) {
+        return QStringLiteral("xschem");
+    }
+#endif
+    return {};
+}
+
+QString StackUpdatesDialog::findToolBinary(const QString &toolId, const QString &rootDir) const
+{
+    const QString want = expectedBinaryName(toolId);
+    if (want.isEmpty() || rootDir.isEmpty()) {
+        return {};
+    }
+
+    const QFileInfo direct(QDir(rootDir).filePath(want));
+    if (direct.exists() && direct.isFile()) {
+        return direct.absoluteFilePath();
+    }
+
+    // Compress-Archive sometimes nests under a single top-level folder.
+    QDirIterator it(rootDir, {want}, QDir::Files, QDirIterator::Subdirectories);
+    if (it.hasNext()) {
+        return QFileInfo(it.next()).absoluteFilePath();
+    }
+
+    // Case-insensitive fallback (EMStudio.exe vs emstudio.exe).
+    QDirIterator it2(rootDir, QDir::Files, QDirIterator::Subdirectories);
+    const QString wantLower = want.toLower();
+    while (it2.hasNext()) {
+        const QFileInfo fi(it2.next());
+        if (fi.fileName().toLower() == wantLower) {
+            return fi.absoluteFilePath();
+        }
+    }
+    return {};
+}
+
+bool StackUpdatesDialog::waitProcessResponsive(QProcess &proc, int timeoutMs, QString *errorOut,
+                                               QProgressDialog *progress, const QString &progressLabel,
+                                               const QString &sizeFile, qint64 expectedBytes)
+{
+    const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + timeoutMs;
+    qint64 lastUiMs = 0;
+    if (progress && expectedBytes > 0) {
+        progress->setRange(0, 1000);
+        progress->setValue(0);
+    }
+    while (proc.state() != QProcess::NotRunning) {
+        if (progress && progress->wasCanceled()) {
+            proc.kill();
+            proc.waitForFinished(3000);
+            if (errorOut) {
+                *errorOut = tr("Cancelled.");
+            }
+            return false;
+        }
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - lastUiMs >= 250) {
+            lastUiMs = now;
+            if (progress) {
+                QString label = progressLabel;
+                const qint64 bytes = sizeFile.isEmpty() ? 0 : QFileInfo(sizeFile).size();
+                if (expectedBytes > 0) {
+                    const double haveMb = double(qMax<qint64>(0, bytes)) / (1024.0 * 1024.0);
+                    const double totalMb = double(expectedBytes) / (1024.0 * 1024.0);
+                    int pct = 0;
+                    if (expectedBytes > 0) {
+                        pct = int(qMin<qint64>(1000, (bytes * 1000) / expectedBytes) / 10);
+                    }
+                    // Cap display at 99% until process exits (zip may finish slightly under/over).
+                    if (pct >= 100 && proc.state() != QProcess::NotRunning) {
+                        pct = 99;
+                    }
+                    label = tr("%1 %2 / %3 MB (%4%)")
+                                .arg(progressLabel)
+                                .arg(haveMb, 0, 'f', 1)
+                                .arg(totalMb, 0, 'f', 1)
+                                .arg(pct);
+                    const int bar = int(qMin<qint64>(990, (bytes * 1000) / expectedBytes));
+                    progress->setValue(bar);
+                } else if (bytes > 0) {
+                    const double mb = double(bytes) / (1024.0 * 1024.0);
+                    label = tr("%1 (%2 MB)").arg(progressLabel).arg(mb, 0, 'f', 1);
+                    if (progress->maximum() == 0) {
+                        progress->setValue(progress->value() == 0 ? 1 : 0);
+                    }
+                } else if (!progressLabel.isEmpty()) {
+                    label = progressLabel + tr(" (starting…)");
+                    if (progress->maximum() == 0) {
+                        progress->setValue(progress->value() == 0 ? 1 : 0);
+                    }
+                }
+                if (!label.isEmpty()) {
+                    progress->setLabelText(label);
+                }
+            }
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+        }
+        if (!proc.waitForFinished(200)) {
+            if (QDateTime::currentMSecsSinceEpoch() > deadline) {
+                proc.kill();
+                proc.waitForFinished(3000);
+                if (errorOut) {
+                    *errorOut = tr("Timed out.");
+                }
+                return false;
+            }
+        }
+    }
+    if (progress && expectedBytes > 0) {
+        progress->setValue(1000);
+    }
+    return true;
+}
+
+bool StackUpdatesDialog::runGhCapture(const QStringList &args, const QString &stdoutFile,
+                                      QString *errorOut, QProgressDialog *progress,
+                                      const QString &progressLabel, qint64 expectedBytes)
+{
+    if (m_ghExe.isEmpty()) {
+        if (errorOut) {
+            *errorOut = tr("GitHub CLI (gh) not found on PATH.");
+        }
+        return false;
+    }
+
+    QProcess proc;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    if (!m_githubToken.isEmpty()) {
+        env.insert(QStringLiteral("GH_TOKEN"), m_githubToken);
+        env.insert(QStringLiteral("GITHUB_TOKEN"), m_githubToken);
+    }
+    // Avoid interactive prompts hanging the UI if auth is missing.
+    env.insert(QStringLiteral("GH_PROMPT_DISABLED"), QStringLiteral("1"));
+    env.insert(QStringLiteral("GIT_TERMINAL_PROMPT"), QStringLiteral("0"));
+    proc.setProcessEnvironment(env);
+    proc.setProgram(m_ghExe);
+    proc.setArguments(args);
+    if (!stdoutFile.isEmpty()) {
+        proc.setStandardOutputFile(stdoutFile);
+    }
+    proc.start();
+    if (!proc.waitForStarted(5000)) {
+        if (errorOut) {
+            *errorOut = tr("Failed to start gh: %1").arg(proc.errorString());
+        }
+        return false;
+    }
+    // Artifact zips can be hundreds of MB — keep UI alive and allow Cancel.
+    if (!waitProcessResponsive(proc, 30 * 60 * 1000, errorOut, progress, progressLabel, stdoutFile,
+                               expectedBytes)) {
+        return false;
+    }
+    if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+        QString err = QString::fromUtf8(proc.readAllStandardError()).trimmed();
+        if (err.isEmpty()) {
+            err = tr("gh failed (exit %1)").arg(proc.exitCode());
+        }
+        if (errorOut) {
+            *errorOut = err;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool StackUpdatesDialog::extractZip(const QString &zipPath, const QString &destDir, QString *errorOut,
+                                    QProgressDialog *progress)
+{
+    QDir().mkpath(destDir);
+#ifdef Q_OS_WIN
+    // Windows 10+ tar.exe extracts zip archives.
+    QProcess tar;
+    tar.setProgram(QStringLiteral("tar"));
+    tar.setArguments({QStringLiteral("-xf"), QDir::toNativeSeparators(zipPath), QStringLiteral("-C"),
+                      QDir::toNativeSeparators(destDir)});
+    tar.start();
+    if (!tar.waitForStarted(5000)) {
+        // Fall back to PowerShell Expand-Archive.
+        QProcess ps;
+        ps.setProgram(QStringLiteral("powershell"));
+        ps.setArguments({QStringLiteral("-NoProfile"), QStringLiteral("-Command"),
+                         QStringLiteral("Expand-Archive -LiteralPath '%1' -DestinationPath '%2' -Force")
+                             .arg(QDir::toNativeSeparators(zipPath),
+                                  QDir::toNativeSeparators(destDir))});
+        ps.start();
+        if (!ps.waitForStarted(5000)) {
+            if (errorOut) {
+                *errorOut = tr("Failed to start Expand-Archive.");
+            }
+            return false;
+        }
+        if (!waitProcessResponsive(ps, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+            || ps.exitCode() != 0) {
+            if (errorOut && errorOut->isEmpty()) {
+                *errorOut = tr("Failed to extract zip (Expand-Archive).");
+            }
+            return false;
+        }
+        return true;
+    }
+    if (!waitProcessResponsive(tar, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+        || tar.exitStatus() != QProcess::NormalExit || tar.exitCode() != 0) {
+        if (errorOut && (errorOut->isEmpty() || *errorOut == tr("Timed out."))) {
+            QString err = QString::fromUtf8(tar.readAllStandardError()).trimmed();
+            if (!err.isEmpty()) {
+                *errorOut = err;
+            } else if (errorOut->isEmpty()) {
+                *errorOut = tr("tar extract failed");
+            }
+        }
+        return false;
+    }
+    return true;
+#else
+    QProcess unzip;
+    unzip.setProgram(QStringLiteral("unzip"));
+    unzip.setArguments({QStringLiteral("-o"), zipPath, QStringLiteral("-d"), destDir});
+    unzip.start();
+    if (unzip.waitForStarted(5000)
+        && waitProcessResponsive(unzip, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+        && unzip.exitCode() == 0) {
+        return true;
+    }
+    // python3 zipfile fallback
+    QProcess py;
+    py.setProgram(QStringLiteral("python3"));
+    py.setArguments({QStringLiteral("-c"),
+                     QStringLiteral("import zipfile,sys; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])"),
+                     zipPath, destDir});
+    py.start();
+    if (!py.waitForStarted(5000)
+        || !waitProcessResponsive(py, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+        || py.exitCode() != 0) {
+        if (errorOut && errorOut->isEmpty()) {
+            *errorOut = tr("Failed to extract zip (need unzip or python3).");
+        }
+        return false;
+    }
+    return true;
+#endif
+}
+
+bool StackUpdatesDialog::updateRoomCheckout(QProgressDialog *progress, QString *errorOut)
+{
+    const QString configured = resolveToolPath(QStringLiteral("room"));
+    if (configured.isEmpty() || !QDir(configured).exists()) {
+        if (errorOut) {
+            *errorOut = tr("Room path is not set (Settings → Tools → Room).");
+        }
+        return false;
+    }
+    QString root = configured;
+    if (!QFileInfo::exists(QDir(root).filePath(QStringLiteral(".git")))) {
+        // RoomPath may point at a package subdir — climb to git root.
+        const QString climb = findGitRoot(root);
+        if (climb.isEmpty()) {
+            if (errorOut) {
+                *errorOut = tr("Room path is not a git checkout:\n%1").arg(configured);
+            }
+            return false;
+        }
+        root = climb;
+    }
+
+    if (progress) {
+        progress->setLabelText(tr("git pull in %1…").arg(root));
+        QCoreApplication::processEvents();
+    }
+
+    QProcess git;
+    git.setProgram(QStringLiteral("git"));
+    git.setArguments({QStringLiteral("-C"), root, QStringLiteral("pull"), QStringLiteral("--ff-only")});
+    git.start();
+    if (!git.waitForStarted(5000)) {
+        if (errorOut) {
+            *errorOut = tr("Failed to start git: %1").arg(git.errorString());
+        }
+        return false;
+    }
+    if (!waitProcessResponsive(git, 5 * 60 * 1000, errorOut, progress, tr("git pull…"))
+        || git.exitStatus() != QProcess::NormalExit || git.exitCode() != 0) {
+        if (errorOut && (errorOut->isEmpty() || *errorOut == tr("Timed out."))) {
+            QString err = QString::fromUtf8(git.readAllStandardError() + git.readAllStandardOutput())
+                              .trimmed();
+            if (!err.isEmpty()) {
+                *errorOut = err;
+            } else if (errorOut->isEmpty()) {
+                *errorOut = tr("git pull failed");
+            }
+        }
+        return false;
+    }
+    // Keep configured RoomPath (may be a package subdir); report checkout root.
+    if (errorOut) {
+        *errorOut = root;
+    }
+    return true;
+}
+
+bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress, QString *errorOut,
+                                           QString *resultPathOut)
+{
+    if (index < 0 || index >= m_rows.size()) {
+        if (errorOut) {
+            *errorOut = tr("Invalid tool row.");
+        }
+        return false;
+    }
+
+    const ToolRow &row = m_rows.at(index);
+
+    if (row.id == QStringLiteral("room")) {
+        QString pathOrErr;
+        if (!updateRoomCheckout(progress, &pathOrErr)) {
+            if (errorOut) {
+                *errorOut = pathOrErr;
+            }
+            return false;
+        }
+        if (resultPathOut) {
+            *resultPathOut = pathOrErr;
+        }
+        return true;
+    }
+
+#ifdef Q_OS_WIN
+    if (row.id == QStringLiteral("xschem")) {
+        if (errorOut) {
+            *errorOut = tr("No Windows portable for Xschem yet.");
+        }
+        return false;
+    }
+#endif
+
+    if (row.artifactName.contains(QStringLiteral("installer"), Qt::CaseInsensitive)) {
+        if (errorOut) {
+            *errorOut = tr("Only an installer artifact is available (%1). "
+                           "Portable zip is required for in-app Update.")
+                            .arg(row.artifactName);
+        }
+        return false;
+    }
+    if (row.latestArtifactId.isEmpty() || row.repo.isEmpty() || row.artifactName.isEmpty()) {
+        if (errorOut) {
+            *errorOut = tr("No CI artifact id — Refresh first.");
+        }
+        return false;
+    }
+    if (m_ghExe.isEmpty()) {
+        if (errorOut) {
+            *errorOut = tr("GitHub CLI (gh) is required to download Actions artifacts.");
+        }
+        return false;
+    }
+
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) {
+        if (errorOut) {
+            *errorOut = tr("Cannot create temp directory.");
+        }
+        return false;
+    }
+    const QString zipPath = QDir(tmp.path()).filePath(QStringLiteral("bundle.zip"));
+    const QString stageDir = QDir(tmp.path()).filePath(QStringLiteral("stage"));
+    QDir().mkpath(stageDir);
+
+    if (progress) {
+        progress->setLabelText(tr("Downloading %1…").arg(row.displayName));
+        QCoreApplication::processEvents();
+        if (progress->wasCanceled()) {
+            if (errorOut) {
+                *errorOut = tr("Cancelled.");
+            }
+            return false;
+        }
+    }
+
+    const QString endpoint =
+        QStringLiteral("repos/%1/actions/artifacts/%2/zip").arg(row.repo, row.latestArtifactId);
+    QString ghErr;
+    if (!runGhCapture({QStringLiteral("api"), QStringLiteral("-H"),
+                       QStringLiteral("Accept: application/vnd.github+json"), endpoint},
+                      zipPath, &ghErr, progress,
+                      tr("Downloading %1…").arg(row.displayName), row.latestSizeBytes)) {
+        if (errorOut) {
+            *errorOut = ghErr;
+        }
+        return false;
+    }
+
+    const QFileInfo zipInfo(zipPath);
+    if (!zipInfo.exists() || zipInfo.size() < 64) {
+        if (errorOut) {
+            *errorOut = tr("Downloaded artifact is empty or missing.");
+        }
+        return false;
+    }
+
+    if (progress) {
+        progress->setLabelText(tr("Extracting %1…").arg(row.displayName));
+        QCoreApplication::processEvents();
+        if (progress->wasCanceled()) {
+            if (errorOut) {
+                *errorOut = tr("Cancelled.");
+            }
+            return false;
+        }
+    }
+
+    QString extractErr;
+    if (!extractZip(zipPath, stageDir, &extractErr, progress)) {
+        if (errorOut) {
+            *errorOut = extractErr;
+        }
+        return false;
+    }
+
+    // Nested archives: GitHub wraps CI uploads; Windows often has an inner *.zip,
+    // Linux rocky jobs may use *.tar.gz.
+    {
+        QDirIterator zipIt(stageDir, {QStringLiteral("*.zip")}, QDir::Files,
+                           QDirIterator::Subdirectories);
+        if (zipIt.hasNext()) {
+            const QString innerZip = zipIt.next();
+            QString nestedErr;
+            // Extract beside the nested zip (into its parent), then drop the wrapper.
+            const QString nestedDest = QFileInfo(innerZip).absolutePath();
+            if (!extractZip(innerZip, nestedDest, &nestedErr, progress)) {
+                if (errorOut) {
+                    *errorOut = nestedErr.isEmpty() ? tr("Failed to unpack nested zip.")
+                                                    : nestedErr;
+                }
+                return false;
+            }
+            QFile::remove(innerZip);
+        }
+
+        QDirIterator tarIt(stageDir, {QStringLiteral("*.tar.gz"), QStringLiteral("*.tgz")},
+                           QDir::Files, QDirIterator::Subdirectories);
+        if (tarIt.hasNext()) {
+            const QString tarPath = tarIt.next();
+            QProcess tar;
+            tar.setProgram(QStringLiteral("tar"));
+            tar.setArguments({QStringLiteral("-xzf"), tarPath, QStringLiteral("-C"), stageDir});
+            tar.start();
+            if (!tar.waitForStarted(5000)
+                || !waitProcessResponsive(tar, 10 * 60 * 1000, errorOut, progress,
+                                          tr("Unpacking tar.gz…"))
+                || tar.exitCode() != 0) {
+                if (errorOut && errorOut->isEmpty()) {
+                    *errorOut = tr("Failed to unpack nested tar.gz.");
+                }
+                return false;
+            }
+            QFile::remove(tarPath);
+        }
+    }
+
+    QString dest = toolPayloadDir(row.id);
+    // If Door is already running from room-stack/door, install to a sibling staging
+    // folder; scheduleDoorRelaunch promotes it after this process exits.
+    bool doorNeedsPromote = false;
+    if (row.id == QStringLiteral("door")) {
+        const QString running = QFileInfo(QCoreApplication::applicationFilePath())
+                                    .absoluteFilePath();
+        const QString destAbs = QFileInfo(dest).absoluteFilePath();
+        if (running.startsWith(destAbs, Qt::CaseInsensitive)) {
+            dest = toolPayloadDir(QStringLiteral("door-staging"));
+            doorNeedsPromote = true;
+        }
+    }
+
+    if (progress) {
+        progress->setLabelText(tr("Installing into %1…").arg(QDir::toNativeSeparators(dest)));
+        QCoreApplication::processEvents();
+    }
+
+    QDir destDir(dest);
+    if (destDir.exists()) {
+        if (!destDir.removeRecursively()) {
+            if (errorOut) {
+                *errorOut = tr("Cannot clear install dir:\n%1").arg(dest);
+            }
+            return false;
+        }
+    }
+    if (!QDir().mkpath(dest)) {
+        if (errorOut) {
+            *errorOut = tr("Cannot create install dir:\n%1").arg(dest);
+        }
+        return false;
+    }
+
+    // Copy staged payload (skip the zip itself if present).
+    {
+        QDir stage(stageDir);
+        const QFileInfoList entries =
+            stage.entryInfoList(QDir::Dirs | QDir::Files | QDir::NoDotAndDotDot);
+        // If a single top-level directory holds the bundle, copy its contents.
+        QString copyRoot = stageDir;
+        if (entries.size() == 1 && entries.first().isDir()) {
+            const QString nested = entries.first().absoluteFilePath();
+            if (findToolBinary(row.id, nested).isEmpty()
+                && !findToolBinary(row.id, stageDir).isEmpty()) {
+                copyRoot = stageDir;
+            } else {
+                copyRoot = nested;
+            }
+        }
+
+#ifdef Q_OS_WIN
+        QProcess robocopy;
+        robocopy.setProgram(QStringLiteral("robocopy"));
+        robocopy.setArguments({QDir::toNativeSeparators(copyRoot), QDir::toNativeSeparators(dest),
+                               QStringLiteral("/E"), QStringLiteral("/NFL"), QStringLiteral("/NDL"),
+                               QStringLiteral("/NJH"), QStringLiteral("/NJS"), QStringLiteral("/nc"),
+                               QStringLiteral("/ns"), QStringLiteral("/np")});
+        robocopy.start();
+        robocopy.waitForFinished(10 * 60 * 1000);
+        // robocopy exit codes 0–7 are success.
+        if (robocopy.exitCode() >= 8) {
+            if (errorOut) {
+                *errorOut = tr("robocopy failed (exit %1)").arg(robocopy.exitCode());
+            }
+            return false;
+        }
+#else
+        QProcess cp;
+        cp.setProgram(QStringLiteral("cp"));
+        cp.setArguments({QStringLiteral("-a"), copyRoot + QStringLiteral("/."), dest});
+        cp.start();
+        if (!cp.waitForFinished(10 * 60 * 1000) || cp.exitCode() != 0) {
+            if (errorOut) {
+                *errorOut = tr("Failed to copy payload into install dir.");
+            }
+            return false;
+        }
+#endif
+    }
+
+    // BUNDLE_SOURCE.txt for next Latest comparison.
+    {
+        QFile meta(QDir(dest).filePath(QStringLiteral("BUNDLE_SOURCE.txt")));
+        if (meta.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+            QByteArray body;
+            body += "repo=" + row.repo.toUtf8() + '\n';
+            body += "artifact=" + row.artifactName.toUtf8() + '\n';
+            body += "artifact_id=" + row.latestArtifactId.toUtf8() + '\n';
+            if (!row.latestCreatedAt.isEmpty()) {
+                body += "created_at=" + row.latestCreatedAt.toUtf8() + '\n';
+            }
+            body += "installed_by=Door\n";
+            meta.write(body);
+            meta.close();
+        }
+    }
+
+    const QString binary = findToolBinary(row.id, dest);
+    if (binary.isEmpty()) {
+        if (errorOut) {
+            *errorOut = tr("Installed, but %1 was not found under:\n%2")
+                            .arg(expectedBinaryName(row.id), dest);
+        }
+        return false;
+    }
+
+    if (resultPathOut) {
+        // For Door staging installs, still return the staged exe; relaunch helper
+        // promotes door-staging → door after quit.
+        *resultPathOut = binary;
+        if (doorNeedsPromote) {
+            // Stash staging marker next to binary for scheduleDoorRelaunch callers.
+            QFile marker(QDir(dest).filePath(QStringLiteral(".door-promote")));
+            if (marker.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+                marker.write(toolPayloadDir(QStringLiteral("door")).toUtf8());
+                marker.write("\n");
+                marker.close();
+            }
+        }
+    }
+    return true;
+}
+
+bool StackUpdatesDialog::shouldRetargetSettings(const QString &toolId,
+                                                const QString &currentPath) const
+{
+    // No path configured yet → point Settings at the new room-stack install.
+    if (currentPath.trimmed().isEmpty()) {
+        return true;
+    }
+    // Developer local builds (…/build…, git checkout) keep their Settings paths.
+    if (isLocalDevBuild(toolId, currentPath)) {
+        return false;
+    }
+    return true;
+}
+
+void StackUpdatesDialog::applyInstalledToolPath(const QString &toolId, const QString &binaryPath)
+{
+    if (!m_properties || binaryPath.isEmpty()) {
+        return;
+    }
+
+    // RoomPath is never rewritten by CI Update (git pull only).
+    if (toolId == QStringLiteral("room") || toolId == QStringLiteral("door")) {
+        return;
+    }
+
+    auto upsertViewTool = [&](const QString &group, const QString &nameHint,
+                              const QString &legacyKey) {
+        QVector<ViewToolEntry> tools = loadViewTools(m_properties, group);
+        bool updated = false;
+        for (ViewToolEntry &e : tools) {
+            const QString n = e.name.toLower();
+            const QString p = e.path.toLower();
+            if (n.contains(nameHint) || p.contains(nameHint)) {
+                e.path = binaryPath;
+                updated = true;
+                break;
+            }
+        }
+        if (!updated) {
+            ViewToolEntry e;
+            e.name = nameHint;
+            e.path = binaryPath;
+            e.isDefault = tools.isEmpty();
+            tools.append(e);
+        }
+        saveViewTools(m_properties, group, tools);
+        m_properties->set(legacyKey, binaryPath);
+    };
+
+    if (toolId == QStringLiteral("qucs")) {
+        upsertViewTool(QStringLiteral("Schematic"), QStringLiteral("qucs"),
+                       QStringLiteral("Schematic"));
+    } else if (toolId == QStringLiteral("xschem")) {
+        upsertViewTool(QStringLiteral("Schematic"), QStringLiteral("xschem"),
+                       QStringLiteral("Schematic"));
+    } else if (toolId == QStringLiteral("klayout")) {
+        upsertViewTool(QStringLiteral("Layout"), QStringLiteral("klayout"),
+                       QStringLiteral("Layout"));
+    } else if (toolId == QStringLiteral("emstudio")) {
+        upsertViewTool(QStringLiteral("EM"), QStringLiteral("emstudio"),
+                       QStringLiteral("EMSTUDIO"));
+    }
+}
+
+bool StackUpdatesDialog::scheduleDoorRelaunch(const QString &newDoorExe,
+                                              const QString &stagingDir, QString *errorOut)
+{
+    if (newDoorExe.isEmpty() || !QFileInfo::exists(newDoorExe)) {
+        if (errorOut) {
+            *errorOut = tr("New Door binary not found:\n%1").arg(newDoorExe);
+        }
+        return false;
+    }
+
+    QString staging = stagingDir;
+    if (staging.isEmpty()) {
+        const QString markerPath =
+            QDir(QFileInfo(newDoorExe).absolutePath()).filePath(QStringLiteral(".door-promote"));
+        QFile marker(markerPath);
+        if (marker.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            staging = QFileInfo(newDoorExe).absolutePath();
+            marker.close();
+        }
+    }
+
+    const QString finalDir = toolPayloadDir(QStringLiteral("door"));
+    const QString finalExe = QDir(finalDir).filePath(expectedBinaryName(QStringLiteral("door")));
+    const bool promote = !staging.isEmpty()
+                         && QDir(staging).exists()
+                         && QFileInfo(staging).absoluteFilePath()
+                                != QFileInfo(finalDir).absoluteFilePath();
+
+    const qint64 pid = QCoreApplication::applicationPid();
+    const QString launchExe = promote ? finalExe : newDoorExe;
+    const QString workDir = QFileInfo(launchExe).absolutePath();
+
+#ifdef Q_OS_WIN
+    const QString helper = QDir::temp().filePath(
+        QStringLiteral("door-relaunch-%1.cmd").arg(pid));
+    QFile f(helper);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (errorOut) {
+            *errorOut = tr("Cannot write relaunch helper:\n%1").arg(helper);
+        }
+        return false;
+    }
+    QTextStream out(&f);
+    out << "@echo off\r\n";
+    out << "setlocal\r\n";
+    out << "set \"PID=" << pid << "\"\r\n";
+    out << "set \"EXE=" << QDir::toNativeSeparators(launchExe) << "\"\r\n";
+    out << "set \"WD=" << QDir::toNativeSeparators(workDir) << "\"\r\n";
+    if (promote) {
+        out << "set \"STAGING=" << QDir::toNativeSeparators(staging) << "\"\r\n";
+        out << "set \"FINAL=" << QDir::toNativeSeparators(finalDir) << "\"\r\n";
+    }
+    out << ":wait\r\n";
+    out << "tasklist /FI \"PID eq %PID%\" 2>NUL | find \"%PID%\" >NUL\r\n";
+    out << "if not errorlevel 1 (\r\n";
+    out << "  timeout /t 1 /nobreak >NUL\r\n";
+    out << "  goto wait\r\n";
+    out << ")\r\n";
+    if (promote) {
+        out << "if exist \"%FINAL%\" rmdir /s /q \"%FINAL%\"\r\n";
+        out << "mkdir \"%FINAL%\" >NUL 2>&1\r\n";
+        out << "robocopy \"%STAGING%\" \"%FINAL%\" /E /NFL /NDL /NJH /NJS /nc /ns /np >NUL\r\n";
+        out << "rmdir /s /q \"%STAGING%\" >NUL 2>&1\r\n";
+    }
+    out << "cd /d \"%WD%\"\r\n";
+    out << "start \"\" \"%EXE%\"\r\n";
+    out << "del \"%~f0\" >NUL 2>&1\r\n";
+    f.close();
+
+    if (!QProcess::startDetached(QStringLiteral("cmd.exe"),
+                                 {QStringLiteral("/C"), QDir::toNativeSeparators(helper)},
+                                 QDir::tempPath())) {
+        if (errorOut) {
+            *errorOut = tr("Failed to start relaunch helper.");
+        }
+        return false;
+    }
+#else
+    const QString helper = QDir::temp().filePath(
+        QStringLiteral("door-relaunch-%1.sh").arg(pid));
+    QFile f(helper);
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (errorOut) {
+            *errorOut = tr("Cannot write relaunch helper:\n%1").arg(helper);
+        }
+        return false;
+    }
+    QTextStream out(&f);
+    out << "#!/bin/sh\n";
+    out << "PID=" << pid << "\n";
+    out << "EXE='" << launchExe << "'\n";
+    out << "WD='" << workDir << "'\n";
+    out << "while kill -0 \"$PID\" 2>/dev/null; do sleep 1; done\n";
+    if (promote) {
+        out << "STAGING='" << staging << "'\n";
+        out << "FINAL='" << finalDir << "'\n";
+        out << "rm -rf \"$FINAL\"\n";
+        out << "mkdir -p \"$FINAL\"\n";
+        out << "cp -a \"$STAGING\"/. \"$FINAL\"/\n";
+        out << "rm -rf \"$STAGING\"\n";
+    }
+    out << "cd \"$WD\" || true\n";
+    out << "\"$EXE\" &\n";
+    out << "rm -f \"$0\"\n";
+    f.close();
+    f.setPermissions(f.permissions() | QFileDevice::ExeOwner | QFileDevice::ExeUser);
+
+    if (!QProcess::startDetached(QStringLiteral("/bin/sh"), {helper}, QDir::tempPath())) {
+        if (errorOut) {
+            *errorOut = tr("Failed to start relaunch helper.");
+        }
+        return false;
+    }
+#endif
+    return true;
+}
+
+void StackUpdatesDialog::persistToolSettings()
+{
+    if (!m_properties) {
+        return;
+    }
+
+    QSettings settings(QStringLiteral("DOOR"));
+    settings.beginGroup(QStringLiteral("Tools"));
+
+    auto saveKey = [&](const QString &key) {
+        if (m_properties->exists(key)) {
+            settings.setValue(key, m_properties->get<QString>(key));
+        }
+    };
+
+    saveKey(QStringLiteral("Schematic"));
+    saveKey(QStringLiteral("Layout"));
+    saveKey(QStringLiteral("EMSTUDIO"));
+    saveKey(QStringLiteral("RoomPath"));
+    saveKey(viewToolsPropertyKey(QStringLiteral("Schematic")));
+    saveKey(viewToolsPropertyKey(QStringLiteral("Layout")));
+    saveKey(viewToolsPropertyKey(QStringLiteral("EM")));
+
+    if (m_properties->exists(QStringLiteral("ToolList"))) {
+        const QStringList tools = m_properties->get<QString>(QStringLiteral("ToolList")).split(QLatin1Char(','));
+        settings.setValue(QStringLiteral("ToolList"), tools);
+        for (const QString &name : tools) {
+            saveKey(name);
+            saveKey(name + QStringLiteral("Views"));
+            saveKey(viewToolsPropertyKey(name));
+        }
+    }
+
+    settings.endGroup();
 }

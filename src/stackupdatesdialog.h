@@ -10,6 +10,7 @@
 class Properties;
 class QLabel;
 class QPushButton;
+class QProgressDialog;
 
 namespace Ui {
 class StackUpdatesDialog;
@@ -41,6 +42,9 @@ private:
         QString     repo;         //!< owner/name for GitHub Actions
         QString     artifactName; //!< CI artifact name for this OS
         QString     installedArtifactId;
+        QString     latestArtifactId;
+        QString     latestCreatedAt;
+        qint64      latestSizeBytes = 0; //!< CI artifact size_in_bytes (0 if unknown)
         QLabel     *pathLabel = nullptr;
         QLabel     *versionLabel = nullptr;
         QLabel     *latestLabel = nullptr;
@@ -62,7 +66,8 @@ private:
     void        startNetworkGet(const QUrl &url);
     void        handleLatestPayload(const QByteArray &body, int httpStatus, const QString &netError);
     void        applyLatestResult(int index, const QString &artifactId, const QString &createdAt,
-                                  const QString &error, const QString &ciHeadSha = QString());
+                                  const QString &error, const QString &ciHeadSha = QString(),
+                                  qint64 sizeBytes = 0);
     void        ensureGithubToken();
     void        setVersionText(int index, const QString &text);
     void        setLatestText(int index, const QString &text, const QString &tooltip = QString());
@@ -74,6 +79,33 @@ private:
     QString     readLocalGitShortSha(const QString &repoPath) const;
     QString     findGitRoot(const QString &path) const;
     bool        isLocalDevBuild(const QString &toolId, const QString &path) const;
+
+    QString     stackInstallRoot() const;
+    QString     toolPayloadDir(const QString &toolId) const;
+    QString     expectedBinaryName(const QString &toolId) const;
+    QString     findToolBinary(const QString &toolId, const QString &rootDir) const;
+    bool        runGhCapture(const QStringList &args, const QString &stdoutFile, QString *errorOut,
+                             QProgressDialog *progress = nullptr, const QString &progressLabel = QString(),
+                             qint64 expectedBytes = 0);
+    bool        waitProcessResponsive(QProcess &proc, int timeoutMs, QString *errorOut,
+                                      QProgressDialog *progress = nullptr,
+                                      const QString &progressLabel = QString(),
+                                      const QString &sizeFile = QString(),
+                                      qint64 expectedBytes = 0);
+    bool        extractZip(const QString &zipPath, const QString &destDir, QString *errorOut,
+                           QProgressDialog *progress = nullptr);
+    bool        installToolUpdate(int index, QProgressDialog *progress, QString *errorOut,
+                                  QString *resultPathOut);
+    void        applyInstalledToolPath(const QString &toolId, const QString &binaryPath);
+    /*! True when Settings path should switch to the new room-stack binary.
+     *  Local source-tree builds are left alone so developers keep their paths. */
+    bool        shouldRetargetSettings(const QString &toolId, const QString &currentPath) const;
+    void        persistToolSettings();
+    bool        updateRoomCheckout(QProgressDialog *progress, QString *errorOut);
+    /*! Wait for this PID to exit, optionally promote \a stagingDir → door/, then start Door. */
+    bool        scheduleDoorRelaunch(const QString &newDoorExe, const QString &stagingDir,
+                                     QString *errorOut);
+
     static QString extractVersion(const QByteArray &raw);
     static QString artifactForTool(const QString &toolId);
     static QString artifactFallbackForTool(const QString &toolId);
