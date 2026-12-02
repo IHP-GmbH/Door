@@ -907,25 +907,14 @@ void StackUpdatesDialog::applyLatestResult(int index, const QString &artifactId,
             const QString localSha = readLocalGitShortSha(m_rows[index].path);
             const QString ciShort = ciHeadSha.left(7);
             if (isLocalDevBuild(m_rows[index].id, m_rows[index].path)) {
-                // Dev tree can still install the CI portable into room-stack
-                // (Door then quits and relaunches the new binary).
+                // Keep Settings on the local tree; Update is for room-stack installs only.
                 text += QStringLiteral(" · ") + tr("local build");
-                if (!localSha.isEmpty() && !ciShort.isEmpty() && localSha == ciShort) {
-                    tip = tr("Local git %1 matches CI. Update installs portable%2.")
-                              .arg(localSha,
-                                   m_rows[index].id == QStringLiteral("door")
-                                       ? tr(" and restarts Door")
-                                       : QString());
-                } else {
-                    tip = tr("Local source tree%1. Update installs CI portable to room-stack%2.")
-                              .arg(localSha.isEmpty()
-                                       ? QString()
-                                       : QStringLiteral(" (%1)").arg(localSha),
-                                   m_rows[index].id == QStringLiteral("door")
-                                       ? tr(" and restarts Door")
-                                       : QString());
-                }
-                updateAvailable = !artifactId.isEmpty();
+                tip = tr("Local source-tree build%1 — Update disabled. "
+                         "Point Settings at a room-stack install to receive CI updates.")
+                          .arg(localSha.isEmpty()
+                                   ? QString()
+                                   : QStringLiteral(" (%1)").arg(localSha));
+                updateAvailable = false;
             } else if (!localSha.isEmpty() && !ciShort.isEmpty() && localSha == ciShort) {
                 text += QStringLiteral(" · ") + tr("up to date");
                 tip = tr("Local git %1 matches CI").arg(localSha);
@@ -934,6 +923,12 @@ void StackUpdatesDialog::applyLatestResult(int index, const QString &artifactId,
                 updateAvailable = !artifactId.isEmpty();
             }
         }
+    }
+
+    // Never offer in-app Update while Settings still point at a local build tree.
+    if (m_rows[index].id != QStringLiteral("room")
+        && isLocalDevBuild(m_rows[index].id, m_rows[index].path)) {
+        updateAvailable = false;
     }
 
     setLatestText(index, text, tip);
@@ -1333,13 +1328,62 @@ QString StackUpdatesDialog::findToolBinary(const QString &toolId, const QString 
     return {};
 }
 
+qint64 StackUpdatesDialog::countFilesRecursive(const QString &rootDir)
+{
+    if (rootDir.isEmpty() || !QDir(rootDir).exists()) {
+        return 0;
+    }
+    qint64 n = 0;
+    QDirIterator it(rootDir, QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot,
+                    QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        it.next();
+        ++n;
+    }
+    return n;
+}
+
+qint64 StackUpdatesDialog::countArchiveMembers(const QString &archivePath)
+{
+    if (archivePath.isEmpty() || !QFileInfo::exists(archivePath)) {
+        return 0;
+    }
+    const QString native = QDir::toNativeSeparators(archivePath);
+    const QString lower = archivePath.toLower();
+    QStringList args;
+    if (lower.endsWith(QStringLiteral(".tar.gz")) || lower.endsWith(QStringLiteral(".tgz"))) {
+        args << QStringLiteral("-tzf") << native;
+    } else {
+        // zip / tar / uncompressed archives Windows tar can list
+        args << QStringLiteral("-tf") << native;
+    }
+    QProcess tar;
+    tar.setProgram(QStringLiteral("tar"));
+    tar.setArguments(args);
+    tar.start();
+    if (!tar.waitForStarted(5000) || !tar.waitForFinished(3 * 60 * 1000)
+        || tar.exitStatus() != QProcess::NormalExit || tar.exitCode() != 0) {
+        return 0;
+    }
+    const QByteArray out = tar.readAllStandardOutput();
+    qint64 n = 0;
+    for (char c : out) {
+        if (c == '\n') {
+            ++n;
+        }
+    }
+    return n;
+}
+
 bool StackUpdatesDialog::waitProcessResponsive(QProcess &proc, int timeoutMs, QString *errorOut,
                                                QProgressDialog *progress, const QString &progressLabel,
-                                               const QString &sizeFile, qint64 expectedBytes)
+                                               const QString &sizeFile, qint64 expectedBytes,
+                                               const QString &watchDir, qint64 expectedFileCount)
 {
     const qint64 deadline = QDateTime::currentMSecsSinceEpoch() + timeoutMs;
     qint64 lastUiMs = 0;
-    if (progress && expectedBytes > 0) {
+    const bool determinate = (expectedFileCount > 0 && !watchDir.isEmpty()) || expectedBytes > 0;
+    if (progress && determinate) {
         progress->setRange(0, 1000);
         progress->setValue(0);
     }
@@ -1357,35 +1401,47 @@ bool StackUpdatesDialog::waitProcessResponsive(QProcess &proc, int timeoutMs, QS
             lastUiMs = now;
             if (progress) {
                 QString label = progressLabel;
-                const qint64 bytes = sizeFile.isEmpty() ? 0 : QFileInfo(sizeFile).size();
-                if (expectedBytes > 0) {
-                    const double haveMb = double(qMax<qint64>(0, bytes)) / (1024.0 * 1024.0);
-                    const double totalMb = double(expectedBytes) / (1024.0 * 1024.0);
-                    int pct = 0;
-                    if (expectedBytes > 0) {
-                        pct = int(qMin<qint64>(1000, (bytes * 1000) / expectedBytes) / 10);
-                    }
-                    // Cap display at 99% until process exits (zip may finish slightly under/over).
+                if (expectedFileCount > 0 && !watchDir.isEmpty()) {
+                    const qint64 have = countFilesRecursive(watchDir);
+                    int pct = int(qMin<qint64>(1000, (have * 1000) / expectedFileCount) / 10);
                     if (pct >= 100 && proc.state() != QProcess::NotRunning) {
                         pct = 99;
                     }
-                    label = tr("%1 %2 / %3 MB (%4%)")
+                    label = tr("%1 %2 / %3 files (%4%)")
                                 .arg(progressLabel)
-                                .arg(haveMb, 0, 'f', 1)
-                                .arg(totalMb, 0, 'f', 1)
+                                .arg(have)
+                                .arg(expectedFileCount)
                                 .arg(pct);
-                    const int bar = int(qMin<qint64>(990, (bytes * 1000) / expectedBytes));
+                    const int bar = int(qMin<qint64>(990, (have * 1000) / expectedFileCount));
                     progress->setValue(bar);
-                } else if (bytes > 0) {
-                    const double mb = double(bytes) / (1024.0 * 1024.0);
-                    label = tr("%1 (%2 MB)").arg(progressLabel).arg(mb, 0, 'f', 1);
-                    if (progress->maximum() == 0) {
-                        progress->setValue(progress->value() == 0 ? 1 : 0);
-                    }
-                } else if (!progressLabel.isEmpty()) {
-                    label = progressLabel + tr(" (starting…)");
-                    if (progress->maximum() == 0) {
-                        progress->setValue(progress->value() == 0 ? 1 : 0);
+                } else {
+                    const qint64 bytes = sizeFile.isEmpty() ? 0 : QFileInfo(sizeFile).size();
+                    if (expectedBytes > 0) {
+                        const double haveMb = double(qMax<qint64>(0, bytes)) / (1024.0 * 1024.0);
+                        const double totalMb = double(expectedBytes) / (1024.0 * 1024.0);
+                        int pct = int(qMin<qint64>(1000, (bytes * 1000) / expectedBytes) / 10);
+                        // Cap display at 99% until process exits (zip may finish slightly under/over).
+                        if (pct >= 100 && proc.state() != QProcess::NotRunning) {
+                            pct = 99;
+                        }
+                        label = tr("%1 %2 / %3 MB (%4%)")
+                                    .arg(progressLabel)
+                                    .arg(haveMb, 0, 'f', 1)
+                                    .arg(totalMb, 0, 'f', 1)
+                                    .arg(pct);
+                        const int bar = int(qMin<qint64>(990, (bytes * 1000) / expectedBytes));
+                        progress->setValue(bar);
+                    } else if (bytes > 0) {
+                        const double mb = double(bytes) / (1024.0 * 1024.0);
+                        label = tr("%1 (%2 MB)").arg(progressLabel).arg(mb, 0, 'f', 1);
+                        if (progress->maximum() == 0) {
+                            progress->setValue(progress->value() == 0 ? 1 : 0);
+                        }
+                    } else if (!progressLabel.isEmpty()) {
+                        label = progressLabel + tr(" (starting…)");
+                        if (progress->maximum() == 0) {
+                            progress->setValue(progress->value() == 0 ? 1 : 0);
+                        }
                     }
                 }
                 if (!label.isEmpty()) {
@@ -1405,7 +1461,7 @@ bool StackUpdatesDialog::waitProcessResponsive(QProcess &proc, int timeoutMs, QS
             }
         }
     }
-    if (progress && expectedBytes > 0) {
+    if (progress && determinate) {
         progress->setValue(1000);
     }
     return true;
@@ -1463,9 +1519,28 @@ bool StackUpdatesDialog::runGhCapture(const QStringList &args, const QString &st
 }
 
 bool StackUpdatesDialog::extractZip(const QString &zipPath, const QString &destDir, QString *errorOut,
-                                    QProgressDialog *progress)
+                                    QProgressDialog *progress, const QString &progressLabel)
 {
     QDir().mkpath(destDir);
+    const QString label =
+        progressLabel.isEmpty() ? tr("Extracting…") : progressLabel;
+    // Dest may already hold the wrapper zip (nested extract) — progress is absolute count.
+    const qint64 beforeCount = countFilesRecursive(destDir);
+    qint64 expectedCount = 0;
+    if (progress) {
+        progress->setLabelText(tr("%1 listing archive…").arg(label));
+        QCoreApplication::processEvents();
+        const qint64 memberCount = countArchiveMembers(zipPath);
+        if (memberCount > 0) {
+            expectedCount = beforeCount + memberCount;
+        }
+        if (progress->wasCanceled()) {
+            if (errorOut) {
+                *errorOut = tr("Cancelled.");
+            }
+            return false;
+        }
+    }
 #ifdef Q_OS_WIN
     // Windows 10+ tar.exe extracts zip archives.
     QProcess tar;
@@ -1488,7 +1563,8 @@ bool StackUpdatesDialog::extractZip(const QString &zipPath, const QString &destD
             }
             return false;
         }
-        if (!waitProcessResponsive(ps, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+        if (!waitProcessResponsive(ps, 10 * 60 * 1000, errorOut, progress, label, QString(), 0,
+                                   destDir, expectedCount)
             || ps.exitCode() != 0) {
             if (errorOut && errorOut->isEmpty()) {
                 *errorOut = tr("Failed to extract zip (Expand-Archive).");
@@ -1497,7 +1573,8 @@ bool StackUpdatesDialog::extractZip(const QString &zipPath, const QString &destD
         }
         return true;
     }
-    if (!waitProcessResponsive(tar, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+    if (!waitProcessResponsive(tar, 10 * 60 * 1000, errorOut, progress, label, QString(), 0, destDir,
+                               expectedCount)
         || tar.exitStatus() != QProcess::NormalExit || tar.exitCode() != 0) {
         if (errorOut && (errorOut->isEmpty() || *errorOut == tr("Timed out."))) {
             QString err = QString::fromUtf8(tar.readAllStandardError()).trimmed();
@@ -1516,7 +1593,8 @@ bool StackUpdatesDialog::extractZip(const QString &zipPath, const QString &destD
     unzip.setArguments({QStringLiteral("-o"), zipPath, QStringLiteral("-d"), destDir});
     unzip.start();
     if (unzip.waitForStarted(5000)
-        && waitProcessResponsive(unzip, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+        && waitProcessResponsive(unzip, 10 * 60 * 1000, errorOut, progress, label, QString(), 0,
+                                 destDir, expectedCount)
         && unzip.exitCode() == 0) {
         return true;
     }
@@ -1528,7 +1606,8 @@ bool StackUpdatesDialog::extractZip(const QString &zipPath, const QString &destD
                      zipPath, destDir});
     py.start();
     if (!py.waitForStarted(5000)
-        || !waitProcessResponsive(py, 10 * 60 * 1000, errorOut, progress, tr("Extracting…"))
+        || !waitProcessResponsive(py, 10 * 60 * 1000, errorOut, progress, label, QString(), 0,
+                                  destDir, expectedCount)
         || py.exitCode() != 0) {
         if (errorOut && errorOut->isEmpty()) {
             *errorOut = tr("Failed to extract zip (need unzip or python3).");
@@ -1707,7 +1786,8 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
     }
 
     QString extractErr;
-    if (!extractZip(zipPath, stageDir, &extractErr, progress)) {
+    if (!extractZip(zipPath, stageDir, &extractErr, progress,
+                    tr("Extracting %1…").arg(row.displayName))) {
         if (errorOut) {
             *errorOut = extractErr;
         }
@@ -1724,7 +1804,8 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
             QString nestedErr;
             // Extract beside the nested zip (into its parent), then drop the wrapper.
             const QString nestedDest = QFileInfo(innerZip).absolutePath();
-            if (!extractZip(innerZip, nestedDest, &nestedErr, progress)) {
+            if (!extractZip(innerZip, nestedDest, &nestedErr, progress,
+                            tr("Extracting %1…").arg(row.displayName))) {
                 if (errorOut) {
                     *errorOut = nestedErr.isEmpty() ? tr("Failed to unpack nested zip.")
                                                     : nestedErr;
@@ -1738,13 +1819,21 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
                            QDir::Files, QDirIterator::Subdirectories);
         if (tarIt.hasNext()) {
             const QString tarPath = tarIt.next();
+            qint64 members = 0;
+            if (progress) {
+                progress->setLabelText(tr("Unpacking tar.gz… listing archive…"));
+                QCoreApplication::processEvents();
+                members = countArchiveMembers(tarPath);
+            }
+            const qint64 beforeCount = countFilesRecursive(stageDir);
             QProcess tar;
             tar.setProgram(QStringLiteral("tar"));
             tar.setArguments({QStringLiteral("-xzf"), tarPath, QStringLiteral("-C"), stageDir});
             tar.start();
             if (!tar.waitForStarted(5000)
                 || !waitProcessResponsive(tar, 10 * 60 * 1000, errorOut, progress,
-                                          tr("Unpacking tar.gz…"))
+                                          tr("Unpacking tar.gz…"), QString(), 0, stageDir,
+                                          members > 0 ? beforeCount + members : 0)
                 || tar.exitCode() != 0) {
                 if (errorOut && errorOut->isEmpty()) {
                     *errorOut = tr("Failed to unpack nested tar.gz.");
@@ -1769,13 +1858,12 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
         }
     }
 
-    if (progress) {
-        progress->setLabelText(tr("Installing into %1…").arg(QDir::toNativeSeparators(dest)));
-        QCoreApplication::processEvents();
-    }
-
     QDir destDir(dest);
     if (destDir.exists()) {
+        if (progress) {
+            progress->setLabelText(tr("Clearing %1…").arg(QDir::toNativeSeparators(dest)));
+            QCoreApplication::processEvents();
+        }
         if (!destDir.removeRecursively()) {
             if (errorOut) {
                 *errorOut = tr("Cannot clear install dir:\n%1").arg(dest);
@@ -1807,6 +1895,21 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
             }
         }
 
+        const QString installLabel =
+            tr("Installing into %1…").arg(QDir::toNativeSeparators(dest));
+        qint64 fileCount = 0;
+        if (progress) {
+            progress->setLabelText(tr("%1 counting files…").arg(installLabel));
+            QCoreApplication::processEvents();
+            fileCount = countFilesRecursive(copyRoot);
+            if (progress->wasCanceled()) {
+                if (errorOut) {
+                    *errorOut = tr("Cancelled.");
+                }
+                return false;
+            }
+        }
+
 #ifdef Q_OS_WIN
         QProcess robocopy;
         robocopy.setProgram(QStringLiteral("robocopy"));
@@ -1815,7 +1918,16 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
                                QStringLiteral("/NJH"), QStringLiteral("/NJS"), QStringLiteral("/nc"),
                                QStringLiteral("/ns"), QStringLiteral("/np")});
         robocopy.start();
-        robocopy.waitForFinished(10 * 60 * 1000);
+        if (!robocopy.waitForStarted(5000)) {
+            if (errorOut) {
+                *errorOut = tr("Failed to start robocopy.");
+            }
+            return false;
+        }
+        if (!waitProcessResponsive(robocopy, 10 * 60 * 1000, errorOut, progress, installLabel,
+                                   QString(), 0, dest, fileCount)) {
+            return false;
+        }
         // robocopy exit codes 0–7 are success.
         if (robocopy.exitCode() >= 8) {
             if (errorOut) {
@@ -1828,8 +1940,16 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
         cp.setProgram(QStringLiteral("cp"));
         cp.setArguments({QStringLiteral("-a"), copyRoot + QStringLiteral("/."), dest});
         cp.start();
-        if (!cp.waitForFinished(10 * 60 * 1000) || cp.exitCode() != 0) {
+        if (!cp.waitForStarted(5000)) {
             if (errorOut) {
+                *errorOut = tr("Failed to start cp.");
+            }
+            return false;
+        }
+        if (!waitProcessResponsive(cp, 10 * 60 * 1000, errorOut, progress, installLabel, QString(),
+                                   0, dest, fileCount)
+            || cp.exitCode() != 0) {
+            if (errorOut && errorOut->isEmpty()) {
                 *errorOut = tr("Failed to copy payload into install dir.");
             }
             return false;

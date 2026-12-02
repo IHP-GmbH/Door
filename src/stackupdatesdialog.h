@@ -91,9 +91,14 @@ private:
                                       QProgressDialog *progress = nullptr,
                                       const QString &progressLabel = QString(),
                                       const QString &sizeFile = QString(),
-                                      qint64 expectedBytes = 0);
+                                      qint64 expectedBytes = 0,
+                                      const QString &watchDir = QString(),
+                                      qint64 expectedFileCount = 0);
     bool        extractZip(const QString &zipPath, const QString &destDir, QString *errorOut,
-                           QProgressDialog *progress = nullptr);
+                           QProgressDialog *progress = nullptr,
+                           const QString &progressLabel = QString());
+    static qint64 countFilesRecursive(const QString &rootDir);
+    static qint64 countArchiveMembers(const QString &archivePath);
     bool        installToolUpdate(int index, QProgressDialog *progress, QString *errorOut,
                                   QString *resultPathOut);
     void        applyInstalledToolPath(const QString &toolId, const QString &binaryPath);
