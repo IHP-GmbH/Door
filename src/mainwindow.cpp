@@ -4140,6 +4140,11 @@ void MainWindow::registerAssistantMcpTools()
                     return AssistantMcp::errResult(editError);
                 }
 
+                if (created && !registerCellViewAtPath(lib, cell, QStringLiteral("layout"), path)) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Rectangle saved but view registration failed: %1").arg(path));
+                }
+                // Echo after register/save so a clearing info() cannot wipe the CIW log.
                 appendPythonLog(QStringLiteral("# add_layout_rect: %1 %2/%3, (%4, %5) %6 x %7 um")
                                     .arg(layer.fullName())
                                     .arg(layer.layer)
@@ -4149,11 +4154,6 @@ void MainWindow::registerAssistantMcpTools()
                                     .arg(w)
                                     .arg(h));
                 echoPythonCode(layoutRectPythonCode(path, cell, layer, applied));
-
-                if (created && !registerCellViewAtPath(lib, cell, QStringLiteral("layout"), path)) {
-                    return AssistantMcp::errResult(
-                        QStringLiteral("Rectangle saved but view registration failed: %1").arg(path));
-                }
                 refreshSnapshot();
 
                 QJsonObject out;

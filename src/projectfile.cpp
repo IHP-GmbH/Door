@@ -848,7 +848,9 @@ void MainWindow::saveProjectFile(const QString &fileName)
     setupProjectFileWatcher(absFileName);
     setRecentProject(absFileName);
 
-    info(QString("Project '%1' has been saved.").arg(absFileName));
+    // Do not clear Messages — assistant tools (e.g. add_layout_rect) log Python
+    // above this line and must stay visible (Virtuoso CIW style).
+    info(QString("Project '%1' has been saved.").arg(absFileName), false);
     setStateSaved();
 
     QTimer::singleShot(100, this, [this]() {

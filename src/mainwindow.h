@@ -363,8 +363,8 @@ private:
     void                                pushPythonHistory(const QString &code);
     bool                                recallPythonHistory(int delta);
 
-    void                                info(const QString &msg, bool clear = true);
-    void                                error(const QString &msg, bool clear = true);
+    void                                info(const QString &msg, bool clear = false);
+    void                                error(const QString &msg, bool clear = false);
     void                                appendLogFileLink(const QString &filePath, const QString &label = QString());
     void                                openLayoutFileInKLayout(const QString &layoutPath, const QString &cellName = QString());
 
