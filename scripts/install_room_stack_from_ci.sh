@@ -1559,7 +1559,9 @@ repair_installed_tool() {
     xschem)
       exe="$(find_exec "$prefix" xschem-run.sh xschem)" || return 0
       patch_run_script_symlink_safe "$exe"
+      repair_xschem_run_env "$prefix" || true
       repair_xschem_integrations "$prefix" || true
+      exe="$(find_exec "$prefix" xschem-run.sh xschem)" || return 0
       link_into_bin "$exe" xschem
       ;;
     klayout)
@@ -1696,6 +1698,56 @@ EOF
   fi
 }
 
+# Older xschem-run.sh forwarded *.schematic.room as argv; native xschem then tried
+# to load Cap'n Proto as a .sch and opened an empty canvas. Match WSL: set
+# XSCHEM_OPEN_ROOM / XSCHEM_OPEN_FILE and do not pass .room as a schematic path.
+repair_xschem_run_env() {
+  local prefix="$1"
+  local run
+  run="$(find_exec "$prefix" xschem-run.sh 2>/dev/null || true)"
+  [[ -n "$run" && -f "$run" ]] || return 0
+  if grep -q 'XSCHEM_OPEN_ROOM' "$run" 2>/dev/null; then
+    info "Xschem launcher already routes ROOM opens ($run)"
+    return 0
+  fi
+  info "Repairing Xschem ROOM argv routing in $run"
+  cat >"$run" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+_src="${BASH_SOURCE[0]}"
+while [[ -L "$_src" ]]; do
+  _dir="$(cd -P "$(dirname "$_src")" && pwd)"
+  _src="$(readlink "$_src")"
+  [[ "$_src" != /* ]] && _src="$_dir/$_src"
+done
+DIR="$(cd -P "$(dirname "$_src")" && pwd)"
+export LD_LIBRARY_PATH="$DIR/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export XSCHEM_ROOT="$DIR"
+export XSCHEM_RC="$DIR/xschemrc"
+xschem_args=()
+for arg in "$@"; do
+  case "$(basename -- "$arg")" in
+    *.schematic.room|*.symbol.room|*.schematic.core|*.symbol.core)
+      if [[ -z "${XSCHEM_OPEN_ROOM:-}" ]]; then
+        export XSCHEM_OPEN_ROOM="$arg"
+      fi
+      ;;
+    *.sch|*.sym)
+      if [[ -z "${XSCHEM_OPEN_FILE:-}" ]]; then
+        export XSCHEM_OPEN_FILE="$arg"
+      fi
+      ;;
+    *)
+      xschem_args+=("$arg")
+      ;;
+  esac
+done
+exec "$DIR/bin/xschem" --rcfile "$XSCHEM_RC" "${xschem_args[@]}"
+EOF
+  chmod +x "$run"
+  info "Xschem launcher repaired ($run)"
+}
+
 # Older xschem CI bundles shipped room.tcl without room_lock.tcl / primitive_cache.
 # Pull the missing integration files from the Xschem-roomdb repo so launch works now.
 repair_xschem_integrations() {
@@ -1775,7 +1827,10 @@ install_one() {
       exe="$(find_exec "$prefix" xschem-run.sh xschem)" \
         || die "xschem binary not found under $prefix"
       patch_run_script_symlink_safe "$exe"
+      repair_xschem_run_env "$prefix"
       repair_xschem_integrations "$prefix"
+      exe="$(find_exec "$prefix" xschem-run.sh xschem)" \
+        || die "xschem binary not found under $prefix"
       link_into_bin "$exe" xschem
       ;;
     klayout)

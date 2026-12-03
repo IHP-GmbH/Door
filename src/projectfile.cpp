@@ -1301,9 +1301,32 @@ void MainWindow::launchSchematicTool(const QString &tool, const QString &viewPat
     }
 #else
     Q_UNUSED(isBatchFile);
-    proc.setProgram(tool);
-    proc.setArguments(QStringList() << absViewPath);
-    proc.setWorkingDirectory(QDir::currentPath());
+    // Linux portable xschem-run.sh routes *.schematic.room via XSCHEM_OPEN_ROOM
+    // (native xschem cannot load Cap'n Proto as a .sch). Only rewrite argv for
+    // Xschem launchers — Qucs-S still needs the .room path as a normal argument.
+    {
+        const QString toolBase = toolFi.fileName().toLower();
+        const bool looksLikeXschem =
+            toolBase.contains(QStringLiteral("xschem"))
+            || absToolPath.contains(QStringLiteral("xschem"), Qt::CaseInsensitive);
+        const QString viewBase = QFileInfo(absViewPath).fileName().toLower();
+        const bool roomView =
+            viewBase.endsWith(QStringLiteral(".schematic.room"))
+            || viewBase.endsWith(QStringLiteral(".symbol.room"))
+            || viewBase.endsWith(QStringLiteral(".schematic.core"))
+            || viewBase.endsWith(QStringLiteral(".symbol.core"));
+        if(looksLikeXschem && roomView) {
+            env.insert(QStringLiteral("XSCHEM_OPEN_ROOM"), absViewPath);
+            env.insert(QStringLiteral("XSCHEM_OPEN_CORE"), absViewPath);
+            proc.setProcessEnvironment(env);
+            proc.setProgram(absToolPath);
+            proc.setArguments(QStringList());
+        } else {
+            proc.setProgram(absToolPath);
+            proc.setArguments(QStringList() << absViewPath);
+        }
+        proc.setWorkingDirectory(toolFi.exists() ? toolFi.absolutePath() : QDir::currentPath());
+    }
 #endif
 
     qint64 pid = 0;
