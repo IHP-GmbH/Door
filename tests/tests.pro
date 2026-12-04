@@ -86,6 +86,9 @@ SOURCES += \
     $$PWD/../src/about.cpp \
     $$PWD/../src/stackupdatesdialog.cpp \
     $$PWD/../src/python_console.cpp \
+    $$PWD/../src/roomapidocindex.cpp \
+    $$PWD/../src/roomapihelppanel.cpp \
+    $$PWD/../src/pythonsyntaxhighlighter.cpp \
     $$PWD/../src/keybindings.cpp \
     $$PWD/../src/keybindingsdialog.cpp \
     $$PWD/../src/newview.cpp \
@@ -170,6 +173,9 @@ HEADERS += \
     $$PWD/../src/about.h \
     $$PWD/../src/stackupdatesdialog.h \
     $$PWD/../src/python_console.h \
+    $$PWD/../src/roomapidocindex.h \
+    $$PWD/../src/roomapihelppanel.h \
+    $$PWD/../src/pythonsyntaxhighlighter.h \
     $$PWD/../src/keybindings.h \
     $$PWD/../src/keybindingsdialog.h \
     $$PWD/../src/newview.h \

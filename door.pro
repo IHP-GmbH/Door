@@ -45,6 +45,9 @@ SOURCES += \
     src/assistant/securestore.cpp \
     src/assistant/roommcpclient.cpp \
     src/python_console.cpp \
+    src/roomapidocindex.cpp \
+    src/roomapihelppanel.cpp \
+    src/pythonsyntaxhighlighter.cpp \
     extension/variantmanager.cpp \
     extension/variantfactory.cpp \
     extension/qlineeditd2.cpp \
@@ -113,6 +116,9 @@ HEADERS += \
     src/assistant/roommcpclient.h \
     src/room_python_path.h \
     src/python_console.h \
+    src/roomapidocindex.h \
+    src/roomapihelppanel.h \
+    src/pythonsyntaxhighlighter.h \
     src/klayout_tools.h \
     extension/variantmanager.h \
     extension/variantfactory.h \
