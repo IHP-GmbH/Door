@@ -2007,12 +2007,27 @@ seed_door_settings() {
 
   if [[ -n "$door_p" && -f "$door_p/python/room/__init__.py" ]]; then
     room_path="$(cd "$door_p/python" && pwd)"
+  elif [[ -n "$door_p" && -f "$door_p/dist-bundle/python/room/__init__.py" ]]; then
+    room_path="$(cd "$door_p/dist-bundle/python" && pwd)"
   else
     # door-run.sh may live deeper than the payload root after unpack.
     local py
     py="$(find "${door_p:-/nonexistent}" -type f -path '*/python/room/__init__.py' 2>/dev/null | head -n1 || true)"
     if [[ -n "$py" ]]; then
       room_path="$(cd "$(dirname "$(dirname "$py")")" && pwd)"
+    fi
+  fi
+  # Prefer a tree that also has bundled API HTML (F1).
+  if [[ -n "$room_path" && ! -f "$(dirname "$room_path")/docs/room-html/python.html" \
+        && ! -f "$room_path/../docs/room-html/python.html" ]]; then
+    local docs_py
+    docs_py="$(find "${door_p:-/nonexistent}" -type f -path '*/docs/room-html/python.html' 2>/dev/null | head -n1 || true)"
+    if [[ -n "$docs_py" ]]; then
+      local bundle_root
+      bundle_root="$(cd "$(dirname "$(dirname "$docs_py")")" && pwd)"
+      if [[ -f "$bundle_root/python/room/__init__.py" ]]; then
+        room_path="$bundle_root/python"
+      fi
     fi
   fi
 
@@ -2061,9 +2076,6 @@ def get_key(body: str, key: str) -> str:
     return (m.group(1).strip().strip('"') if m else "")
 
 already = any(get_key(body, k) for k in ("Schematic", "Layout", "SchematicTools", "LayoutTools", "EM", "EMTools"))
-if already and not force:
-    print(f"Door settings already present at {conf} — skip seed (use --seed-settings to overwrite)")
-    sys.exit(0)
 
 def tool_json(entries):
     arr = [{"name": n, "path": p, "default": d} for n, p, d in entries if p]
@@ -2081,39 +2093,47 @@ lay_entries = [("Layout", klayout, True)] if klayout else []
 em_entries = [("EMStudio", em_bin, True)] if em_bin else []
 
 updates = {}
-tool_list = []
-if schematic or sch_entries:
-    tool_list.append("Schematic")
-if layout or lay_entries:
-    tool_list.append("Layout")
-if em or em_entries:
-    tool_list.append("EM")
-if tool_list:
-    updates["ToolList"] = ", ".join(tool_list)
-if schematic:
-    updates["Schematic"] = schematic
-if layout:
-    updates["Layout"] = layout
-if em:
-    updates["EM"] = em
-if sch_entries:
-    updates["SchematicTools"] = tool_json(sch_entries)
-    if not get_key(body, "SchematicViews"):
-        updates["SchematicViews"] = "cdl,spice,schematic,symbol"
-if lay_entries:
-    updates["LayoutTools"] = tool_json(lay_entries)
-    if not get_key(body, "LayoutViews"):
-        updates["LayoutViews"] = "gds,oas,lstr,layout"
-if em_entries:
-    updates["EMTools"] = tool_json(em_entries)
-    if not get_key(body, "EMViews"):
-        updates["EMViews"] = "emsetup"
-if room_path:
-    updates["RoomPath"] = room_path
-if not get_key(body, "SchematicSymbolFormat"):
-    updates["SchematicSymbolFormat"] = "ROOM"
-if not get_key(body, "Editor"):
-    updates["Editor"] = "nedit"
+
+def set_if_empty(key, value):
+    """Fill missing Tools keys; with --seed-settings overwrite everything given."""
+    if not value:
+        return
+    if force or not get_key(body, key):
+        updates[key] = value
+
+# Always fill empty RoomPath so F1 ROOM API Help finds docs/room-html via Path,
+# even when Schematic/Layout were already configured in a prior install.
+set_if_empty("RoomPath", room_path)
+set_if_empty("SchematicSymbolFormat", "ROOM")
+
+if not already or force:
+    tool_list = []
+    if schematic or sch_entries:
+        tool_list.append("Schematic")
+    if layout or lay_entries:
+        tool_list.append("Layout")
+    if em or em_entries:
+        tool_list.append("EM")
+    if tool_list:
+        set_if_empty("ToolList", ", ".join(tool_list))
+    set_if_empty("Schematic", schematic)
+    set_if_empty("Layout", layout)
+    set_if_empty("EM", em)
+    if sch_entries:
+        set_if_empty("SchematicTools", tool_json(sch_entries))
+        set_if_empty("SchematicViews", "cdl,spice,schematic,symbol")
+    if lay_entries:
+        set_if_empty("LayoutTools", tool_json(lay_entries))
+        set_if_empty("LayoutViews", "gds,oas,lstr,layout")
+    if em_entries:
+        set_if_empty("EMTools", tool_json(em_entries))
+        set_if_empty("EMViews", "emsetup")
+    set_if_empty("Editor", "nedit")
+
+if not updates:
+    print(f"Door settings already present at {conf} — nothing empty to seed "
+          f"(use --seed-settings to overwrite)")
+    sys.exit(0)
 
 def upsert_tools(src: str, kv: dict) -> str:
     if not kv:

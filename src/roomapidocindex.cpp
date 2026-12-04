@@ -65,16 +65,20 @@ QString docsRootFromRoomPackage(const QString &packageDir)
     if (packageDir.isEmpty()) {
         return {};
     }
-    // …/Room/python → …/Room/docs/html
     const QDir pkg(packageDir);
-    const QString viaParent = QFileInfo(pkg.filePath(QStringLiteral("../docs/html"))).absoluteFilePath();
-    if (looksLikeDocsHtml(viaParent)) {
-        return viaParent;
-    }
-    // …/Room → …/Room/docs/html when Path is checkout root
-    const QString viaSelf = QDir(packageDir).filePath(QStringLiteral("docs/html"));
-    if (looksLikeDocsHtml(viaSelf)) {
-        return QFileInfo(viaSelf).absoluteFilePath();
+    // Door portable: …/dist-bundle/python → …/dist-bundle/docs/room-html
+    // Room checkout: …/Room/python → …/Room/docs/html
+    const QStringList relatives = {
+        QStringLiteral("../docs/room-html"),
+        QStringLiteral("../docs/html"),
+        QStringLiteral("docs/room-html"),
+        QStringLiteral("docs/html"),
+    };
+    for (const QString &rel : relatives) {
+        const QString cand = QFileInfo(pkg.filePath(rel)).absoluteFilePath();
+        if (looksLikeDocsHtml(cand)) {
+            return cand;
+        }
     }
     return {};
 }
@@ -93,15 +97,18 @@ QString RoomApiDocIndex::resolveDocsRoot(const QString &appDirHint)
         return fromPkg;
     }
 
-    // Tools/RoomPath may point at checkout without a valid package dir
+    // Tools/RoomPath may point at checkout / python dir without a valid package dir
     const QString configured = configuredRoomPathFromSettings();
     if (!configured.isEmpty()) {
         const QFileInfo fi(configured);
         if (fi.exists()) {
             const QString abs = fi.absoluteFilePath();
             const QStringList tryDirs = {
+                QDir(abs).filePath(QStringLiteral("docs/room-html")),
                 QDir(abs).filePath(QStringLiteral("docs/html")),
+                QFileInfo(QDir(abs).filePath(QStringLiteral("../docs/room-html"))).absoluteFilePath(),
                 QFileInfo(QDir(abs).filePath(QStringLiteral("../docs/html"))).absoluteFilePath(),
+                QFileInfo(QDir(abs).filePath(QStringLiteral("../../docs/room-html"))).absoluteFilePath(),
                 QFileInfo(QDir(abs).filePath(QStringLiteral("../../docs/html"))).absoluteFilePath(),
             };
             for (const QString &d : tryDirs) {
@@ -112,10 +119,15 @@ QString RoomApiDocIndex::resolveDocsRoot(const QString &appDirHint)
         }
     }
 
-    // 2) Walk up for sibling / .deps Room
+    // 2) Walk up for sibling / .deps Room + portable bundle docs
     QDir walk(appDir);
     for (int i = 0; i < 8; ++i) {
         const QStringList candidates = {
+            // Portable Linux: door in …/bin → …/docs/room-html
+            walk.filePath(QStringLiteral("docs/room-html")),
+            QFileInfo(walk.filePath(QStringLiteral("../docs/room-html"))).absoluteFilePath(),
+            walk.filePath(QStringLiteral("docs/html")),
+            QFileInfo(walk.filePath(QStringLiteral("../docs/html"))).absoluteFilePath(),
             walk.filePath(QStringLiteral("Room/docs/html")),
             QFileInfo(walk.filePath(QStringLiteral("../Room/docs/html"))).absoluteFilePath(),
             walk.filePath(QStringLiteral(".deps/Room/docs/html")),
@@ -128,12 +140,6 @@ QString RoomApiDocIndex::resolveDocsRoot(const QString &appDirHint)
         if (!walk.cdUp()) {
             break;
         }
-    }
-
-    // 3) Bundled next to door
-    const QString bundled = QDir(appDir).filePath(QStringLiteral("docs/room-html"));
-    if (looksLikeDocsHtml(bundled)) {
-        return QFileInfo(bundled).absoluteFilePath();
     }
 
     return {};
