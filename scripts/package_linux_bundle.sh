@@ -200,13 +200,26 @@ if [[ -z "$ROOM_C_SO" ]]; then
 fi
 if [[ -n "$ROOM_C_SO" && -f "$ROOM_C_SO" ]]; then
     mkdir -p "$DIST/python/room" "$DIST/lib"
-    cp -a "$ROOM_C_SO" "$DIST/python/room/"
-    cp -a "$ROOM_C_SO" "$DIST/lib/"
-    if command -v patchelf >/dev/null 2>&1; then
-        patchelf --set-rpath '$ORIGIN:$ORIGIN/../../lib' "$DIST/python/room/$(basename "$ROOM_C_SO")" 2>/dev/null || true
-        patchelf --set-rpath '$ORIGIN' "$DIST/lib/$(basename "$ROOM_C_SO")" 2>/dev/null || true
+    dest_room="$DIST/python/room/$(basename "$ROOM_C_SO")"
+    dest_lib="$DIST/lib/$(basename "$ROOM_C_SO")"
+    # build/python already copied above may already contain libroom_c.so — skip same-file cp.
+    if [[ "$(readlink -f "$ROOM_C_SO")" != "$(readlink -f "$dest_room" 2>/dev/null || true)" ]]; then
+        cp -a "$ROOM_C_SO" "$dest_room"
     fi
-    copy_converter_deps "$DIST/lib/$(basename "$ROOM_C_SO")"
+    if [[ "$(readlink -f "$ROOM_C_SO")" != "$(readlink -f "$dest_lib" 2>/dev/null || true)" ]]; then
+        cp -a "$ROOM_C_SO" "$dest_lib"
+    elif [[ ! -f "$dest_lib" ]]; then
+        cp -a "$ROOM_C_SO" "$dest_lib"
+    fi
+    # Ensure lib/ has a copy even when source was already under python/room.
+    if [[ -f "$dest_room" && ! -f "$dest_lib" ]]; then
+        cp -a "$dest_room" "$dest_lib"
+    fi
+    if command -v patchelf >/dev/null 2>&1; then
+        patchelf --set-rpath '$ORIGIN:$ORIGIN/../../lib' "$dest_room" 2>/dev/null || true
+        patchelf --set-rpath '$ORIGIN' "$dest_lib" 2>/dev/null || true
+    fi
+    copy_converter_deps "$dest_lib"
     echo "Bundled room_c: $(basename "$ROOM_C_SO")"
 else
     echo "ERROR: libroom_c.so missing — Door Command Line cannot import room on Linux." >&2
