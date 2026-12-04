@@ -38,7 +38,7 @@ On launch DOOR starts a persistent Python process from [`python/door_console.py`
    - bundled `<dir(door.exe)>/python` (copied at build when `DOOR_DEPLOY_ROOM_PYTHON=ON`, default)
    - sibling `../Room/python` or Door’s `.deps/Room/python` (FetchContent)
    - If **Room → Path** is empty at startup and a package is found, Door writes that path into Tools automatically.
-3. Sets `ROOM_C_DLL` when a built `room_c` / `libroom_c` is found next to DOOR, under the bundled `python/room/`, or under Room `build-python/python`.
+3. Sets `ROOM_C_DLL` when a built `room_c` / `libroom_c` is found next to DOOR, under the bundled `python/room/`, `…/lib/`, or under Room `build-python/python`. Linux portable bundles must ship `python/room/libroom_c.so` (built by `scripts/fetch_room_linux.sh` / packaged by `package_linux_bundle.sh`).
 
 The session namespace already has:
 

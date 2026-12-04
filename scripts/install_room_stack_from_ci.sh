@@ -1468,25 +1468,59 @@ attach_room_python() {
     info "Installed $pyroot/room"
   fi
 
-  # Best-effort: pull libroom_c.so from Room CI artifact (ubuntu build).
+  # libroom_c.so is required for Command Line `import room` (ctypes). Prefer a
+  # copy already inside this Door bundle; otherwise pull from a Door Linux CI
+  # artifact (Room no longer publishes a standalone room-build-ubuntu zip).
   if ! find "$bundle" \( -name 'libroom_c.so' -o -name 'room_c.so' \) 2>/dev/null | grep -q .; then
-    info "Trying to fetch libroom_c.so from Room CI (room-build-ubuntu)"
+    info "libroom_c.so missing in bundle — fetching from Door Linux CI artifacts"
     stage="${INSTALL_PREFIX}/lib/room-stack/.room-c-$$"
     rm -rf "$stage"
     mkdir -p "$stage"
-    # Subshell: download_artifact calls die on failure — do not abort door install.
-    if ( download_artifact "$REPO_ROOM" "room-build-ubuntu" "$stage" ); then
-      so="$(find "$stage" -type f \( -name 'libroom_c.so' -o -name 'room_c.so' \) | head -n1 || true)"
+    so=""
+    for art in door-linux-ubuntu24 door-linux door-rhel8; do
+      rm -rf "${stage:?}/"*
+      if ( download_artifact "$REPO_DOOR" "$art" "$stage" ); then
+        so="$(find "$stage" -type f \( -name 'libroom_c.so' -o -name 'room_c.so' \) | head -n1 || true)"
+        [[ -n "$so" ]] && break
+      fi
+    done
+    if [[ -n "$so" ]]; then
+      mkdir -p "$pyroot/room" "$bundle/lib"
+      cp -a "$so" "$pyroot/room/"
+      cp -a "$so" "$bundle/lib/"
+      info "Installed room_c: $pyroot/room/$(basename "$so")"
+    elif command -v cmake >/dev/null 2>&1 && command -v g++ >/dev/null 2>&1; then
+      info "Building libroom_c.so from Room source (cmake)…"
+      local rstage="${INSTALL_PREFIX}/lib/room-stack/.room-c-build-$$"
+      rm -rf "$rstage"
+      mkdir -p "$rstage"
+      if download_url "https://codeload.github.com/IHP-GmbH/Room/tar.gz/refs/heads/main" "$rstage/room.tgz" \
+        && tar -xzf "$rstage/room.tgz" -C "$rstage"; then
+        local rsrc
+        rsrc="$(find "$rstage" -type d -path '*/python/room' | head -n1 || true)"
+        rsrc="$(dirname "$(dirname "$rsrc")")"
+        if [[ -n "$rsrc" && -f "$rsrc/CMakeLists.txt" ]]; then
+          cmake -S "$rsrc" -B "$rstage/build" -DCMAKE_BUILD_TYPE=Release \
+            -DROOM_BUILD_TESTS=OFF -DROOM_BUILD_OAS_TESTS=OFF -DROOM_BUILD_EXAMPLES=OFF \
+            -DROOM_BUILD_PYTHON=ON >/dev/null
+          cmake --build "$rstage/build" --target room_c -j"$(nproc 2>/dev/null || echo 2)" || true
+          so="$(find "$rstage/build" -type f \( -name 'libroom_c.so' -o -name 'room_c.so' \) | head -n1 || true)"
+        fi
+      fi
       if [[ -n "$so" ]]; then
         mkdir -p "$pyroot/room" "$bundle/lib"
         cp -a "$so" "$pyroot/room/"
         cp -a "$so" "$bundle/lib/"
-        info "Installed room_c: $pyroot/room/$(basename "$so")"
+        info "Built and installed room_c: $pyroot/room/$(basename "$so")"
       else
-        echo "WARNING: room-build-ubuntu has no libroom_c.so — pure-python room only." >&2
+        echo "ERROR: could not obtain libroom_c.so — Door Command Line cannot open .room files." >&2
+        echo "       Copy libroom_c.so into: $pyroot/room/" >&2
       fi
+      rm -rf "$rstage"
     else
-      echo "WARNING: could not fetch room-build-ubuntu — import room may lack native room_c." >&2
+      echo "ERROR: could not obtain libroom_c.so — Door Command Line cannot open .room files." >&2
+      echo "       Reinstall after a Door Linux CI build that ships python/room/libroom_c.so," >&2
+      echo "       or copy libroom_c.so into: $pyroot/room/" >&2
     fi
     rm -rf "$stage"
   fi

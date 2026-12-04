@@ -165,6 +165,54 @@ for src in \
         break
     fi
 done
+# Fallback: pure package from Room checkout (room_c filled in below).
+if [[ ! -f "$DIST/python/room/__init__.py" ]]; then
+    for src in \
+        "${DOOR_ROOM_SOURCE_DIR:-}/python/room" \
+        "${LIBMAN_ROOM_SOURCE_DIR:-}/python/room" \
+        "$ROOT/.deps/Room/python/room" \
+        "$ROOT/../Room/python/room"; do
+        if [[ -f "$src/__init__.py" ]]; then
+            mkdir -p "$DIST/python"
+            cp -a "$src" "$DIST/python/room"
+            echo "Bundled Room Python package from $src"
+            break
+        fi
+    done
+fi
+# libroom_c.so is required for `import room` / Command Line (ctypes).
+ROOM_C_SO=""
+for cand in \
+    "$DIST/python/room/libroom_c.so" \
+    "$DIST/python/room/room_c.so" \
+    "$BUILD_DIR/python/room/libroom_c.so" \
+    "$BUILD_DIR/python/room/room_c.so" \
+    "$BUILD_DIR/lib/libroom_c.so" \
+    "$ROOT/.deps/room-build/python/libroom_c.so" \
+    "$ROOT/.deps/room-build/libroom_c.so"; do
+    if [[ -f "$cand" ]]; then
+        ROOM_C_SO="$cand"
+        break
+    fi
+done
+if [[ -z "$ROOM_C_SO" ]]; then
+    ROOM_C_SO="$(find "$BUILD_DIR" "$ROOT/.deps/room-build" -type f \( -name 'libroom_c.so' -o -name 'room_c.so' \) 2>/dev/null | head -n1 || true)"
+fi
+if [[ -n "$ROOM_C_SO" && -f "$ROOM_C_SO" ]]; then
+    mkdir -p "$DIST/python/room" "$DIST/lib"
+    cp -a "$ROOM_C_SO" "$DIST/python/room/"
+    cp -a "$ROOM_C_SO" "$DIST/lib/"
+    if command -v patchelf >/dev/null 2>&1; then
+        patchelf --set-rpath '$ORIGIN:$ORIGIN/../../lib' "$DIST/python/room/$(basename "$ROOM_C_SO")" 2>/dev/null || true
+        patchelf --set-rpath '$ORIGIN' "$DIST/lib/$(basename "$ROOM_C_SO")" 2>/dev/null || true
+    fi
+    copy_converter_deps "$DIST/lib/$(basename "$ROOM_C_SO")"
+    echo "Bundled room_c: $(basename "$ROOM_C_SO")"
+else
+    echo "ERROR: libroom_c.so missing — Door Command Line cannot import room on Linux." >&2
+    echo "       Build room_c (scripts/fetch_room_linux.sh) before packaging." >&2
+    exit 1
+fi
 for src in \
     "$BUILD_DIR/docs/room-html" \
     "$BUILD_DIR/release/docs/room-html" \

@@ -20,11 +20,7 @@ room_git_clone_url() {
     fi
 }
 
-if [ -f "$STAMP" ]; then
-    echo "ROOM already built ($STAMP)"
-    exit 0
-fi
-
+# Resolve Room source early (needed even when libs are already stamped).
 if [ -n "${LIBMAN_ROOM_SOURCE_DIR:-}" ] && [ -d "${LIBMAN_ROOM_SOURCE_DIR}" ]; then
     ROOM_SRC="${LIBMAN_ROOM_SOURCE_DIR}"
     echo "Using local ROOM tree: ${ROOM_SRC}"
@@ -44,6 +40,46 @@ else
     fi
 fi
 
+deploy_room_python() {
+    # Door Command Line (`import room`) needs the ctypes package + libroom_c.so
+    # next to the door binary (…/build/python/room/).
+    local so=""
+    local dest="${LIBMAN_ROOT}/build/python/room"
+    mkdir -p "$dest"
+    if [ -d "${ROOM_SRC}/python/room" ]; then
+        cp -a "${ROOM_SRC}/python/room/." "$dest/"
+    fi
+    so="$(find "$ROOM_BUILD" -type f \( -name 'libroom_c.so' -o -name 'room_c.so' \) 2>/dev/null | head -n1 || true)"
+    if [ -n "$so" ]; then
+        cp -a "$so" "$dest/"
+        # Keep a copy under build/lib for door-run.sh / LD_LIBRARY_PATH.
+        mkdir -p "${LIBMAN_ROOT}/build/lib"
+        cp -a "$so" "${LIBMAN_ROOT}/build/lib/"
+        echo "Deployed Room Python + $(basename "$so") → $dest"
+    else
+        echo "WARNING: libroom_c.so not found under $ROOM_BUILD — CML import room will fail" >&2
+    fi
+}
+
+if [ -f "$STAMP" ]; then
+    echo "ROOM already built ($STAMP)"
+    # Older stamps predate room_c — build/deploy it if missing.
+    if ! find "$ROOM_BUILD" -type f \( -name 'libroom_c.so' -o -name 'room_c.so' \) 2>/dev/null | grep -q .; then
+        echo "Building missing room_c for Door Python console..."
+        cmake -S "$ROOM_SRC" -B "$ROOM_BUILD" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DROOM_BOOTSTRAP_CAPNP=OFF \
+            -DCAPNP_ROOT="$CAPNP_ROOT" \
+            -DROOM_BUILD_TESTS=OFF \
+            -DROOM_BUILD_OAS_TESTS=OFF \
+            -DROOM_BUILD_EXAMPLES=ON \
+            -DROOM_BUILD_PYTHON=ON
+        cmake --build "$ROOM_BUILD" --target room_c -j"$(nproc 2>/dev/null || echo 2)" || true
+    fi
+    deploy_room_python
+    exit 0
+fi
+
 if [ ! -f "${CAPNP_ROOT}/include/capnp/message.h" ]; then
     echo "ERROR: Cap'n Proto not found in ${CAPNP_ROOT}. Run capnp_install first." >&2
     exit 1
@@ -55,10 +91,13 @@ cmake -S "$ROOM_SRC" -B "$ROOM_BUILD" \
     -DCAPNP_ROOT="$CAPNP_ROOT" \
     -DROOM_BUILD_TESTS=OFF \
     -DROOM_BUILD_OAS_TESTS=OFF \
-    -DROOM_BUILD_EXAMPLES=ON
+    -DROOM_BUILD_EXAMPLES=ON \
+    -DROOM_BUILD_PYTHON=ON
 
-cmake --build "$ROOM_BUILD" --target room room_utils room_oas gds_to_room xschem_to_room qucs_to_room room_to_gds room_to_xschem room_to_qucs -j"$(nproc 2>/dev/null || echo 2)"
+cmake --build "$ROOM_BUILD" --target room room_utils room_oas gds_to_room xschem_to_room qucs_to_room room_to_gds room_to_xschem room_to_qucs room_c -j"$(nproc 2>/dev/null || echo 2)"
 cmake --build "$ROOM_BUILD" --target oas_to_room -j"$(nproc 2>/dev/null || echo 2)" || true
+
+deploy_room_python
 
 touch "$STAMP"
 echo "ROOM built in ${ROOM_BUILD}"

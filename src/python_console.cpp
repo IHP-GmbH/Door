@@ -197,6 +197,11 @@ QString PythonConsole::findRoomCLibrary() const
 
     QStringList dirs;
     dirs << appDir << QDir(appDir).filePath(QStringLiteral("python"));
+    // Portable Linux: door lives in …/dist-bundle/bin, libs in …/lib, package in …/python/room.
+    dirs << QDir(appDir).filePath(QStringLiteral("../lib"));
+    dirs << QDir(appDir).filePath(QStringLiteral("../python/room"));
+    dirs << QDir(appDir).filePath(QStringLiteral("lib"));
+    dirs << QDir(appDir).filePath(QStringLiteral("python/room"));
 
     // Prefer DLL next to the configured Room package / checkout.
     // pkg is the dir that contains room/__init__.py (…/python); room_c often
@@ -205,6 +210,7 @@ QString PythonConsole::findRoomCLibrary() const
     if (!pkg.isEmpty()) {
         dirs << pkg;
         dirs << QDir(pkg).filePath(QStringLiteral("room"));
+        dirs << QDir(pkg).filePath(QStringLiteral("../lib"));
         dirs << QDir(pkg).filePath(QStringLiteral("../build-python/python"));
         dirs << QDir(pkg).filePath(QStringLiteral("../build/python"));
         dirs << QDir(pkg).filePath(QStringLiteral("build-python/python"));
