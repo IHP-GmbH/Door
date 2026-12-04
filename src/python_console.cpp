@@ -60,6 +60,19 @@ while True:
     buf = sys.stdin.read(nbytes)
     if len(buf) < nbytes: break
     src = buf if isinstance(buf, str) else buf.decode("utf-8", "replace")
+    if src.startswith("@@COMPLETE@@"):
+        expr = src[len("@@COMPLETE@@"):].strip()
+        names = []; type_name = ""
+        try:
+            if expr.isidentifier() and expr in g:
+                obj = g[expr]
+                type_name = type(obj).__name__
+                names = [n for n in dir(obj) if isinstance(n, str) and not n.startswith("_")]
+                names.sort()
+        except BaseException:
+            names = []; type_name = ""
+        _emit("completions", receiver=expr, type=type_name, names=names)
+        print("@@LIBMAN_DONE@@"); sys.stdout.flush(); sys.stderr.flush(); continue
     try:
         try: code = compile(src, "<libman>", "eval")
         except SyntaxError: code = None
@@ -350,11 +363,15 @@ void PythonConsole::execute(const QString &code)
         start();
     }
     if (!isRunning()) {
+        m_completionRequest = false;
         emit commandFinished(false);
         return;
     }
     if (m_busy) {
-        emit output(tr("Python console is busy; wait for the previous command to finish."));
+        if (!m_completionRequest) {
+            emit output(tr("Python console is busy; wait for the previous command to finish."));
+        }
+        m_completionRequest = false;
         emit commandFinished(false);
         return;
     }
@@ -364,6 +381,7 @@ void PythonConsole::execute(const QString &code)
         trimmed.chop(1);
     }
     if (trimmed.trimmed().isEmpty()) {
+        m_completionRequest = false;
         emit commandFinished(true);
         return;
     }
@@ -373,10 +391,28 @@ void PythonConsole::execute(const QString &code)
     const QByteArray header = QByteArray::number(payload.size()) + '\n';
     if (m_process->write(header) < 0 || m_process->write(payload) < 0) {
         m_busy = false;
+        m_completionRequest = false;
         emit output(tr("Failed to write command to Python process."));
         emit commandFinished(false);
         return;
     }
+}
+
+bool PythonConsole::requestCompletions(const QString &expr)
+{
+    const QString id = expr.trimmed();
+    if (id.isEmpty() || m_busy || !isRunning()) {
+        return false;
+    }
+    // Only simple identifiers — never eval arbitrary code for completion.
+    for (const QChar ch : id) {
+        if (!(ch.isLetterOrNumber() || ch == QLatin1Char('_'))) {
+            return false;
+        }
+    }
+    m_completionRequest = true;
+    execute(QStringLiteral("@@COMPLETE@@%1").arg(id));
+    return m_busy; // true if the request was accepted and is in flight
 }
 
 void PythonConsole::onReadyRead()
@@ -443,6 +479,7 @@ void PythonConsole::emitPendingOutput()
             handleOutputChunk(QStringLiteral("\n"));
         }
         m_busy = false;
+        m_completionRequest = false;
         emit commandFinished(true);
     }
 }

@@ -559,6 +559,12 @@ jobs:
 
           if exist ..\icons xcopy /E /I /Y ..\icons dist\icons
 
+          rem POST_BUILD deploys Room python + API HTML next to door.exe in the build dir.
+          if exist python xcopy /E /I /Y python dist\python
+          if exist docs\room-html xcopy /E /I /Y docs\room-html dist\docs\room-html
+          if exist door_console.py copy /Y door_console.py dist\door_console.py
+          if exist python\door_console.py copy /Y python\door_console.py dist\python\door_console.py
+
       - name: Build Windows installer
         shell: pwsh
         run: |

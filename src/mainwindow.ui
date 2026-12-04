@@ -386,6 +386,7 @@
     <addaction name="actionShow_Messages"/>
     <addaction name="actionShow_Command_Line"/>
     <addaction name="actionShow_Assistant"/>
+    <addaction name="actionShow_API_Help"/>
     <addaction name="separator"/>
     <addaction name="actionShow_Documents"/>
     <addaction name="actionShow_Categories"/>
@@ -395,6 +396,8 @@
     <property name="title">
      <string>Help</string>
     </property>
+    <addaction name="actionRoom_API_Help"/>
+    <addaction name="separator"/>
     <addaction name="actionCheckForUpdates"/>
     <addaction name="actionAbout"/>
    </widget>
@@ -604,6 +607,28 @@
    </property>
    <property name="toolTip">
     <string>Show or hide the Assistant chat</string>
+   </property>
+  </action>
+  <action name="actionShow_API_Help">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="checked">
+    <bool>false</bool>
+   </property>
+   <property name="text">
+    <string>API Help</string>
+   </property>
+   <property name="toolTip">
+    <string>Show or hide the ROOM Python API Help panel (F1 from Command Line)</string>
+   </property>
+  </action>
+  <action name="actionRoom_API_Help">
+   <property name="text">
+    <string>ROOM Python API…</string>
+   </property>
+   <property name="toolTip">
+    <string>Open ROOM Python API Help (F1 looks up the symbol under the Command Line cursor)</string>
    </property>
   </action>
   <action name="actionShow_Documents">

@@ -6,19 +6,26 @@ DOOR embeds a Virtuoso-style **Command Line** under **Messages** for interactive
 
 | Element | Role |
 |---------|------|
-| **Messages** | Log + echoed `>>>` commands and Python output |
-| **Command Line** | Multiline editor for Python |
-| **Window → Messages / Command Line** | Show or hide each panel (saved in `QSettings`) |
+| **Messages** | Log + echoed `>>>` commands and Python output (plain text; errors in red) |
+| **Command Line** | Multiline Python editor with syntax highlighting and autocomplete |
+| **Window → Messages / Command Line / Assistant / API Help** | Show or hide each panel (saved in `QSettings`) |
+| **API Help** | Full-height ROOM Python HTML docs (same layout as Project Editor) with search |
 
 ### Keys
 
 | Key | Action |
 |-----|--------|
-| **Enter** | Run the buffer (or selection) |
+| **Enter** | Run the buffer (or selection); accepts autocomplete when the popup is open |
 | **Shift+Enter** | New line |
 | **↑ / ↓** | Command history (on the first / last line of a multiline buffer) |
+| **F1** | Open **API Help** and search the selected word / word under cursor (Command Line or Messages), like Qt Creator |
+| **Ctrl+Space** | Autocomplete (ROOM API symbols + keywords); also offered after typing `.` |
+
+Messages echo Python with a `>>>` / `...` prefix and Python syntax highlighting on those lines only (errors and plain logs stay unstyled).
 
 History keeps up to 200 distinct commands for the session.
+
+Offline docs are loaded from Room’s `docs/html` (via **Settings → Tools → Room → Path**) or from the bundled `docs/room-html` next to `door`. Use the search box in **API Help** to filter the class/method index; Enter jumps to the first hit or finds in the current page.
 
 ## Startup
 

@@ -81,6 +81,25 @@ while True:
     if len(buf) < nbytes:
         break
     src = buf if isinstance(buf, str) else buf.decode("utf-8", "replace")
+    # Silent attribute completion for the Command Line (no Messages echo).
+    if src.startswith("@@COMPLETE@@"):
+        expr = src[len("@@COMPLETE@@") :].strip()
+        names = []
+        type_name = ""
+        try:
+            if expr.isidentifier() and expr in g:
+                obj = g[expr]
+                type_name = type(obj).__name__
+                names = [n for n in dir(obj) if isinstance(n, str) and not n.startswith("_")]
+                names.sort()
+        except BaseException:
+            names = []
+            type_name = ""
+        _emit("completions", receiver=expr, type=type_name, names=names)
+        print("@@LIBMAN_DONE@@")
+        sys.stdout.flush()
+        sys.stderr.flush()
+        continue
     try:
         try:
             code = compile(src, "<libman>", "eval")

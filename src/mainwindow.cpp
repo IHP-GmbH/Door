@@ -42,6 +42,14 @@
 #include "snapshotscene.h"
 #include "python_console.h"
 #include "room_python_path.h"
+#include "roomapihelppanel.h"
+#include "roomapidocindex.h"
+#include "pythonsyntaxhighlighter.h"
+
+#include <QApplication>
+#include <QListWidget>
+#include <QScrollBar>
+#include <QShortcut>
 
 #include <QtConcurrent/QtConcurrent>
 #include <QFutureWatcher>
@@ -166,6 +174,7 @@ MainWindow::MainWindow(const QString &projFile, const QString &runDir, QWidget *
     m_ui->textMessages->viewport()->setMouseTracking(true);
     m_ui->textMessages->viewport()->setAttribute(Qt::WA_Hover, true);
     m_ui->textMessages->viewport()->installEventFilter(this);
+    m_ui->textMessages->installEventFilter(this); // F1 on selection / word in Messages
 
     connect(&m_klayoutTools, &KLayoutTools::info, this, [this](const QString &msg) { info(msg, false); });
     connect(&m_klayoutTools, &KLayoutTools::error, this, [this](const QString &msg) { error(msg, false); });
@@ -349,6 +358,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     settings.setValue("ShowMessages", m_ui->actionShow_Messages->isChecked());
     settings.setValue("ShowCommandLine", m_ui->actionShow_Command_Line->isChecked());
     settings.setValue("ShowAssistant", m_ui->actionShow_Assistant->isChecked());
+    settings.setValue("ShowApiHelp", m_ui->actionShow_API_Help->isChecked());
     settings.setValue("SnapshotSplitter", m_ui->splitterView->saveState());
     if (m_ui->splitterMessages) {
         settings.setValue("MessagesSplitter", m_ui->splitterMessages->saveState());
@@ -496,6 +506,10 @@ void MainWindow::loadSettings()
     m_ui->actionShow_Messages->setChecked(settings.value("ShowMessages", true).toBool());
     m_ui->actionShow_Command_Line->setChecked(settings.value("ShowCommandLine", true).toBool());
     m_ui->actionShow_Assistant->setChecked(settings.value("ShowAssistant", true).toBool());
+    m_ui->actionShow_API_Help->setChecked(settings.value("ShowApiHelp", false).toBool());
+    if (m_ui->actionShow_API_Help->isChecked()) {
+        ensureRoomApiHelpPanel(true);
+    }
     m_ui->splitterView->restoreState(settings.value("SnapshotSplitter").toByteArray());
     if (m_ui->splitterMessages) {
         const QByteArray messagesState = settings.value("MessagesSplitter").toByteArray();
@@ -968,6 +982,16 @@ void MainWindow::applyKeyBindings()
     setShortcut(m_ui->actionProjects, QStringLiteral("projects_dialog"));
     setShortcut(m_ui->actionTools, QStringLiteral("tools_dialog"));
     setShortcut(m_ui->actionKeyBindings, QStringLiteral("key_bindings"));
+
+    // F1 opens context API help for selection / word under cursor (Command Line or Messages).
+    if (!m_apiHelpShortcut) {
+        m_apiHelpShortcut = new QShortcut(this);
+        m_apiHelpShortcut->setContext(Qt::WindowShortcut);
+        connect(m_apiHelpShortcut, &QShortcut::activated, this, [this]() {
+            showRoomApiHelpForSymbol(helpSymbolFromContext());
+        });
+    }
+    m_apiHelpShortcut->setKey(map.value(QStringLiteral("help_api")));
 }
 
 /*!*******************************************************************************************************************
@@ -2780,6 +2804,49 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
 {
     if (obj == m_ui->editPythonCommand && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
+        const bool completerVisible = pythonCompleterVisible();
+
+        // F1 — context help for selection / word under cursor
+        if (keyEvent->key() == Qt::Key_F1) {
+            showRoomApiHelpForSymbol(helpSymbolFromContext());
+            return true;
+        }
+
+        // Ctrl+Space — autocomplete
+        if (keyEvent->key() == Qt::Key_Space
+            && (keyEvent->modifiers() & Qt::ControlModifier)
+            && !(keyEvent->modifiers() & Qt::AltModifier)) {
+            triggerPythonCompletion();
+            return true;
+        }
+
+        if (completerVisible) {
+            switch (keyEvent->key()) {
+            case Qt::Key_Return:
+            case Qt::Key_Enter:
+            case Qt::Key_Tab:
+                acceptPythonCompleter();
+                return true;
+            case Qt::Key_Escape:
+                hidePythonCompleter();
+                return true;
+            case Qt::Key_Up:
+                movePythonCompleter(-1);
+                return true;
+            case Qt::Key_Down:
+                movePythonCompleter(+1);
+                return true;
+            case Qt::Key_PageUp:
+                movePythonCompleter(-5);
+                return true;
+            case Qt::Key_PageDown:
+                movePythonCompleter(+5);
+                return true;
+            default:
+                break;
+            }
+        }
+
         if (keyEvent->key() == Qt::Key_Return || keyEvent->key() == Qt::Key_Enter) {
             // Shift+Enter — new line; Enter — run (Virtuoso-style).
             if (keyEvent->modifiers() & Qt::ShiftModifier) {
@@ -2788,6 +2855,7 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
             runPythonCommand();
             return true;
         }
+
         // Up/Down: command history (like a shell). Within multiline text, only at
         // first/last line so arrow keys still move the cursor otherwise.
         if (keyEvent->modifiers() == Qt::NoModifier
@@ -2803,6 +2871,14 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
             if (keyEvent->key() == Qt::Key_Down && atLast) {
                 return recallPythonHistory(+1);
             }
+        }
+    }
+
+    if (obj == m_ui->textMessages && event->type() == QEvent::KeyPress) {
+        auto *keyEvent = static_cast<QKeyEvent *>(event);
+        if (keyEvent->key() == Qt::Key_F1) {
+            showRoomApiHelpForSymbol(helpSymbolFromContext());
+            return true;
         }
     }
 
@@ -3112,6 +3188,176 @@ void MainWindow::on_actionShow_Command_Line_toggled(bool)
 void MainWindow::on_actionShow_Assistant_toggled(bool)
 {
     updateMessagesPanelVisibility();
+}
+
+void MainWindow::on_actionShow_API_Help_toggled(bool checked)
+{
+    ensureRoomApiHelpPanel(checked);
+}
+
+void MainWindow::on_actionRoom_API_Help_triggered()
+{
+    showRoomApiHelpForSymbol(helpSymbolFromContext());
+}
+
+void MainWindow::ensureRoomApiHelpPanel(bool show)
+{
+    if (!m_ui || !m_ui->splitter_3 || !m_ui->horizontalLayout_11) {
+        return;
+    }
+
+    // Host Help beside the whole main column (splitter_3) so it spans full height
+    // — not only the top Project/Views row above Messages/Assistant.
+    if (!m_roomApiHelpSplitter) {
+        m_roomApiHelpSplitter = new QSplitter(Qt::Horizontal, m_ui->centralWidget);
+        m_roomApiHelpSplitter->setObjectName(QStringLiteral("roomApiHelpSplitter"));
+        m_ui->horizontalLayout_11->removeWidget(m_ui->splitter_3);
+        m_roomApiHelpSplitter->addWidget(m_ui->splitter_3);
+        m_roomApiHelp = new RoomApiHelpPanel(this);
+        m_roomApiHelp->setMinimumWidth(420);
+        m_roomApiHelpSplitter->addWidget(m_roomApiHelp);
+        m_roomApiHelpSplitter->setStretchFactor(0, 1);
+        m_roomApiHelpSplitter->setStretchFactor(1, 0);
+        m_ui->horizontalLayout_11->addWidget(m_roomApiHelpSplitter);
+        m_roomApiHelp->hide();
+        connect(m_roomApiHelp, &RoomApiHelpPanel::closeRequested, this, [this]() {
+            if (m_ui && m_ui->actionShow_API_Help) {
+                m_ui->actionShow_API_Help->setChecked(false);
+            }
+            refreshPythonCompleter();
+        });
+    }
+
+    if (!show) {
+        if (m_roomApiHelp) {
+            m_roomApiHelp->hide();
+        }
+        if (m_ui->actionShow_API_Help && m_ui->actionShow_API_Help->isChecked()) {
+            m_ui->actionShow_API_Help->blockSignals(true);
+            m_ui->actionShow_API_Help->setChecked(false);
+            m_ui->actionShow_API_Help->blockSignals(false);
+        }
+        return;
+    }
+
+    m_roomApiHelp->showHome();
+    m_roomApiHelp->show();
+    refreshPythonCompleter();
+
+    QList<int> sizes = m_roomApiHelpSplitter->sizes();
+    if (sizes.size() < 2) {
+        return;
+    }
+    const int wanted = 560;
+    if (sizes.at(1) >= wanted) {
+        return;
+    }
+    const int total = sizes.at(0) + sizes.at(1);
+    const int help = qMin(wanted, qMax(420, total / 3));
+    m_roomApiHelpSplitter->setSizes({qMax(200, total - help), help});
+}
+
+void MainWindow::showRoomApiHelpForSymbol(const QString &symbol)
+{
+    if (m_ui && m_ui->actionShow_API_Help && !m_ui->actionShow_API_Help->isChecked()) {
+        m_ui->actionShow_API_Help->setChecked(true);
+    } else {
+        ensureRoomApiHelpPanel(true);
+    }
+    if (!m_roomApiHelp) {
+        return;
+    }
+    // Always drive search UI (Qt Creator–style): empty query → home.
+    m_roomApiHelp->searchAndShow(symbol);
+    m_roomApiHelp->raise();
+}
+
+QString MainWindow::helpSymbolFromContext() const
+{
+    auto sanitize = [](QString s) {
+        s = s.trimmed();
+        s.replace(QChar(0x2029), QLatin1Char(' ')); // QTextEdit line sep
+        // Drop CIW prompt if the selection included it.
+        if (s.startsWith(QLatin1String(">>> "))) {
+            s = s.mid(4);
+        } else if (s.startsWith(QLatin1String("... "))) {
+            s = s.mid(4);
+        }
+        s = s.trimmed();
+        // If a whole statement was selected, keep the last dotted identifier.
+        // e.g. db = room.open(...) → prefer open / room.open from the call.
+        static const QRegularExpression idRe(
+            QStringLiteral(R"(([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*))"));
+        // Prefer explicit selection of a short token.
+        if (!s.contains(QLatin1Char(' ')) && !s.contains(QLatin1Char('('))
+            && !s.contains(QLatin1Char('='))) {
+            while (s.startsWith(QLatin1Char('.'))) {
+                s.remove(0, 1);
+            }
+            while (s.endsWith(QLatin1Char('.'))) {
+                s.chop(1);
+            }
+            return s;
+        }
+        // Take the last identifier-like match (usually the method under study).
+        QString last;
+        auto it = idRe.globalMatch(s);
+        while (it.hasNext()) {
+            last = it.next().captured(1);
+        }
+        return last;
+    };
+
+    // 1) Explicit selection in Command Line or Messages
+    if (m_ui) {
+        if (m_ui->editPythonCommand && m_ui->editPythonCommand->textCursor().hasSelection()) {
+            const QString sel = sanitize(m_ui->editPythonCommand->textCursor().selectedText());
+            if (!sel.isEmpty()) {
+                return sel;
+            }
+        }
+        if (m_ui->textMessages && m_ui->textMessages->textCursor().hasSelection()) {
+            const QString sel = sanitize(m_ui->textMessages->textCursor().selectedText());
+            if (!sel.isEmpty()) {
+                return sel;
+            }
+        }
+    }
+
+    // 2) Word under cursor in the focused pane
+    if (m_ui && m_ui->editPythonCommand && m_ui->editPythonCommand->hasFocus()) {
+        return sanitize(pythonIdentifierUnderCursor());
+    }
+    if (m_ui && m_ui->textMessages && m_ui->textMessages->hasFocus()) {
+        QTextCursor c = m_ui->textMessages->textCursor();
+        c.select(QTextCursor::WordUnderCursor);
+        QString w = sanitize(c.selectedText());
+        if (!w.isEmpty()) {
+            return w;
+        }
+        // Expand across dots: room.open
+        c = m_ui->textMessages->textCursor();
+        const QString block = c.block().text();
+        int pos = c.positionInBlock();
+        auto isId = [](QChar ch) {
+            return ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('.');
+        };
+        int start = pos;
+        while (start > 0 && isId(block.at(start - 1))) {
+            --start;
+        }
+        int end = pos;
+        while (end < block.size() && isId(block.at(end))) {
+            ++end;
+        }
+        return sanitize(block.mid(start, end - start));
+    }
+
+    // 3) Fallback: Command Line buffer word even if unfocused
+    if (m_ui && m_ui->editPythonCommand) {
+        return sanitize(pythonIdentifierUnderCursor());
+    }
+    return {};
 }
 
 void MainWindow::updateMessagesPanelVisibility()
@@ -4386,6 +4632,52 @@ void MainWindow::setupPythonConsole()
     m_ui->editPythonCommand->installEventFilter(this);
     m_ui->editPythonCommand->setTabChangesFocus(false);
 
+    if (!m_pythonHighlighter) {
+        m_pythonHighlighter = new PythonSyntaxHighlighter(m_ui->editPythonCommand->document());
+    }
+    if (!m_messagesPythonHighlighter && m_ui->textMessages) {
+        // Only ``>>>`` / ``...`` echoes — errors and plain logs stay unstyled.
+        m_messagesPythonHighlighter =
+            new PythonSyntaxHighlighter(m_ui->textMessages->document(), true);
+    }
+    setupPythonCompleter();
+
+    // Completer: open on '.', refine while typing an identifier; hide on punctuation.
+    connect(m_ui->editPythonCommand, &QPlainTextEdit::textChanged, this, [this]() {
+        if (m_pythonCompleterInserting) {
+            return;
+        }
+        if (!m_ui || !m_ui->editPythonCommand || !m_ui->editPythonCommand->hasFocus()) {
+            return;
+        }
+        const QTextCursor c = m_ui->editPythonCommand->textCursor();
+        if (c.position() <= 0) {
+            return;
+        }
+        const QString text = m_ui->editPythonCommand->toPlainText();
+        if (c.position() > text.size()) {
+            return;
+        }
+        const QChar typed = text.at(c.position() - 1);
+        if (typed == QLatin1Char('.')) {
+            triggerPythonCompletion();
+            return;
+        }
+        if (typed.isLetterOrNumber() || typed == QLatin1Char('_')) {
+            // Only while completing a member/name — never dump the full API mid-statement.
+            int prefixStart = -1;
+            const QString prefix = pythonCompletionPrefix(&prefixStart);
+            const bool afterDot =
+                prefixStart > 0 && text.at(prefixStart - 1) == QLatin1Char('.');
+            if (afterDot || (!prefix.isEmpty() && pythonCompleterVisible())) {
+                triggerPythonCompletion();
+            }
+            return;
+        }
+        // ), ", space, =, (, … — dismiss
+        hidePythonCompleter();
+    });
+
 #ifdef LIBMAN_TESTING
     // GUI unit tests construct MainWindow without a stable Python/ROOM env;
     // spawning the REPL subprocess aborts CI. Skip the process; keep the UI wired.
@@ -4401,6 +4693,451 @@ void MainWindow::setupPythonConsole()
     // Auto-start so `import room` is ready when DOOR opens (Virtuoso CIW style).
     QTimer::singleShot(0, m_pythonConsole, &PythonConsole::start);
 #endif
+}
+
+void MainWindow::setupPythonCompleter()
+{
+    if (!m_ui || !m_ui->editPythonCommand) {
+        return;
+    }
+    if (!m_pythonCompleter) {
+        // Own popup — QCompleter's Enter handling fights QPlainTextEdit (newline / no insert).
+        m_pythonCompleter = new QListWidget(this);
+        m_pythonCompleter->setObjectName(QStringLiteral("pythonCompleterPopup"));
+        m_pythonCompleter->setWindowFlags(Qt::ToolTip | Qt::FramelessWindowHint | Qt::WindowStaysOnTopHint);
+        m_pythonCompleter->setFocusPolicy(Qt::NoFocus);
+        m_pythonCompleter->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        m_pythonCompleter->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+        m_pythonCompleter->setUniformItemSizes(true);
+        m_pythonCompleter->setMinimumWidth(160);
+        m_pythonCompleter->setMaximumHeight(180);
+        m_pythonCompleter->hide();
+        connect(m_pythonCompleter, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
+            if (!item) {
+                return;
+            }
+            insertPythonCompletion(item->text());
+            if (m_ui && m_ui->editPythonCommand) {
+                m_ui->editPythonCommand->setFocus(Qt::OtherFocusReason);
+            }
+        });
+    }
+    refreshPythonCompleter();
+}
+
+bool MainWindow::pythonCompleterVisible() const
+{
+    return m_pythonCompleter && m_pythonCompleter->isVisible() && m_pythonCompleter->count() > 0;
+}
+
+void MainWindow::hidePythonCompleter()
+{
+    if (m_pythonCompleter) {
+        m_pythonCompleter->hide();
+        m_pythonCompleter->clear();
+    }
+}
+
+void MainWindow::movePythonCompleter(int delta)
+{
+    if (!pythonCompleterVisible()) {
+        return;
+    }
+    const int rows = m_pythonCompleter->count();
+    if (rows <= 0) {
+        return;
+    }
+    int row = m_pythonCompleter->currentRow();
+    if (row < 0) {
+        row = 0;
+    }
+    row = qBound(0, row + delta, rows - 1);
+    m_pythonCompleter->setCurrentRow(row);
+}
+
+void MainWindow::insertPythonCompletion(const QString &completion)
+{
+    if (completion.isEmpty() || !m_ui || !m_ui->editPythonCommand) {
+        return;
+    }
+    QString token = completion.trimmed();
+    const int lastDot = token.lastIndexOf(QLatin1Char('.'));
+    if (lastDot >= 0) {
+        token = token.mid(lastDot + 1).trimmed();
+    }
+    const int paren = token.indexOf(QLatin1Char('('));
+    if (paren > 0) {
+        token = token.left(paren).trimmed();
+    }
+    if (token.isEmpty()) {
+        return;
+    }
+
+    int start = -1;
+    pythonCompletionPrefix(&start);
+    if (start < 0) {
+        return;
+    }
+
+    m_pythonCompleterInserting = true;
+    hidePythonCompleter();
+    QPlainTextEdit *editor = m_ui->editPythonCommand;
+    QTextCursor cursor = editor->textCursor();
+    const int end = cursor.position();
+    if (start > end) {
+        m_pythonCompleterInserting = false;
+        return;
+    }
+    cursor.beginEditBlock();
+    cursor.setPosition(start);
+    cursor.setPosition(end, QTextCursor::KeepAnchor);
+    cursor.insertText(token);
+    cursor.endEditBlock();
+    editor->setTextCursor(cursor);
+    m_pythonCompleterInserting = false;
+}
+
+bool MainWindow::acceptPythonCompleter()
+{
+    if (!pythonCompleterVisible()) {
+        return false;
+    }
+    QListWidgetItem *item = m_pythonCompleter->currentItem();
+    if (!item && m_pythonCompleter->count() > 0) {
+        item = m_pythonCompleter->item(0);
+        m_pythonCompleter->setCurrentRow(0);
+    }
+    const QString completion = item ? item->text() : QString();
+    hidePythonCompleter();
+    if (!completion.isEmpty()) {
+        insertPythonCompletion(completion);
+    }
+    return true;
+}
+
+void MainWindow::refreshPythonCompleter()
+{
+    QStringList words = {
+        QStringLiteral("room"), QStringLiteral("load"), QStringLiteral("define"),
+        QStringLiteral("undefine"), QStringLiteral("import"), QStringLiteral("from"),
+        QStringLiteral("print"), QStringLiteral("True"), QStringLiteral("False"),
+        QStringLiteral("None"), QStringLiteral("with"), QStringLiteral("as"),
+        QStringLiteral("for"), QStringLiteral("in"), QStringLiteral("if"),
+        QStringLiteral("else"), QStringLiteral("elif"), QStringLiteral("return"),
+        QStringLiteral("def"), QStringLiteral("class"), QStringLiteral("try"),
+        QStringLiteral("except"), QStringLiteral("pass"), QStringLiteral("lambda"),
+        QStringLiteral("open"), QStringLiteral("create"), QStringLiteral("from_gds"),
+        QStringLiteral("from_qucs"), QStringLiteral("from_xschem"), QStringLiteral("from_oas"),
+    };
+
+    RoomApiDocIndex scratch;
+    RoomApiDocIndex *index = nullptr;
+    if (m_roomApiHelp) {
+        m_roomApiHelp->ensureLoaded();
+        index = m_roomApiHelp->docIndex();
+    } else {
+        const QString root = RoomApiDocIndex::resolveDocsRoot();
+        if (scratch.load(root)) {
+            index = &scratch;
+        }
+    }
+    if (index) {
+        words += index->allSymbols();
+    }
+    words.removeDuplicates();
+    words.sort(Qt::CaseInsensitive);
+    m_pythonCompleterWords = words;
+}
+
+QString MainWindow::pythonIdentifierUnderCursor() const
+{
+    if (!m_ui || !m_ui->editPythonCommand) {
+        return {};
+    }
+    const QString text = m_ui->editPythonCommand->toPlainText();
+    int pos = m_ui->editPythonCommand->textCursor().position();
+    if (pos < 0) {
+        pos = 0;
+    }
+    if (pos > text.size()) {
+        pos = text.size();
+    }
+
+    auto isIdChar = [](QChar ch) {
+        return ch.isLetterOrNumber() || ch == QLatin1Char('_') || ch == QLatin1Char('.');
+    };
+
+    int start = pos;
+    while (start > 0 && isIdChar(text.at(start - 1))) {
+        --start;
+    }
+    int end = pos;
+    while (end < text.size() && isIdChar(text.at(end))) {
+        ++end;
+    }
+    QString id = text.mid(start, end - start).trimmed();
+    while (id.startsWith(QLatin1Char('.'))) {
+        id.remove(0, 1);
+    }
+    while (id.endsWith(QLatin1Char('.'))) {
+        id.chop(1);
+    }
+    return id;
+}
+
+QString MainWindow::pythonCompletionPrefix(int *prefixStart) const
+{
+    if (prefixStart) {
+        *prefixStart = -1;
+    }
+    if (!m_ui || !m_ui->editPythonCommand) {
+        return {};
+    }
+    const QString text = m_ui->editPythonCommand->toPlainText();
+    int pos = m_ui->editPythonCommand->textCursor().position();
+    if (pos < 0 || pos > text.size()) {
+        return {};
+    }
+
+    int start = pos;
+    while (start > 0) {
+        const QChar ch = text.at(start - 1);
+        if (ch.isLetterOrNumber() || ch == QLatin1Char('_')) {
+            --start;
+            continue;
+        }
+        break;
+    }
+    if (prefixStart) {
+        *prefixStart = start;
+    }
+    return text.mid(start, pos - start);
+}
+
+QString MainWindow::pythonDotReceiver(int prefixStart) const
+{
+    if (!m_ui || !m_ui->editPythonCommand || prefixStart <= 0) {
+        return {};
+    }
+    const QString text = m_ui->editPythonCommand->toPlainText();
+    if (prefixStart > text.size() || text.at(prefixStart - 1) != QLatin1Char('.')) {
+        return {};
+    }
+    int end = prefixStart - 1; // position of '.'
+    int start = end;
+    while (start > 0) {
+        const QChar ch = text.at(start - 1);
+        if (ch.isLetterOrNumber() || ch == QLatin1Char('_')) {
+            --start;
+            continue;
+        }
+        break;
+    }
+    return text.mid(start, end - start);
+}
+
+QStringList MainWindow::pythonCompletionSource(bool afterDot, const QString &receiver) const
+{
+    static const QStringList kRoomModule = {
+        QStringLiteral("open"), QStringLiteral("create"), QStringLiteral("from_gds"),
+        QStringLiteral("from_qucs"), QStringLiteral("from_xschem"), QStringLiteral("from_oas"),
+        QStringLiteral("sniff"),
+    };
+    static const QStringList kDatabase = {
+        QStringLiteral("cells"), QStringLiteral("cell_names"), QStringLiteral("layers"),
+        QStringLiteral("find_cell"), QStringLiteral("get_or_create_cell"), QStringLiteral("add_layer"),
+        QStringLiteral("summary_cell_count"), QStringLiteral("summary_primary_cell"),
+        QStringLiteral("info"), QStringLiteral("save"), QStringLiteral("to_gds"),
+        QStringLiteral("to_qucs"), QStringLiteral("to_xschem"), QStringLiteral("to_oas"),
+        QStringLiteral("close"), QStringLiteral("version"), QStringLiteral("generator"),
+        QStringLiteral("technology"), QStringLiteral("lib_name"), QStringLiteral("file_view"),
+    };
+    static const QStringList kCell = {
+        QStringLiteral("name"), QStringLiteral("contents"), QStringLiteral("content"),
+        QStringLiteral("ensure_content"), QStringLiteral("layout"),
+    };
+    static const QStringList kCellContent = {
+        QStringLiteral("view"), QStringLiteral("dbu_per_micron"), QStringLiteral("bbox"),
+        QStringLiteral("shapes"), QStringLiteral("instances"), QStringLiteral("add_rect"),
+        QStringLiteral("add_rounded_rect"), QStringLiteral("add_instance"),
+    };
+
+    if (!afterDot) {
+        QStringList top = {
+            QStringLiteral("room"), QStringLiteral("load"), QStringLiteral("define"),
+            QStringLiteral("undefine"), QStringLiteral("print"), QStringLiteral("True"),
+            QStringLiteral("False"), QStringLiteral("None"), QStringLiteral("import"),
+            QStringLiteral("from"),
+        };
+        for (auto it = m_pythonVarTypes.constBegin(); it != m_pythonVarTypes.constEnd(); ++it) {
+            if (!top.contains(it.key())) {
+                top << it.key();
+            }
+        }
+        return top;
+    }
+
+    // Prefer live dir() from the REPL when available.
+    if (!receiver.isEmpty() && m_pythonLiveAttrs.contains(receiver)) {
+        return m_pythonLiveAttrs.value(receiver);
+    }
+
+    const QString typeName = m_pythonVarTypes.value(receiver);
+    if (typeName.compare(QLatin1String("Database"), Qt::CaseInsensitive) == 0
+        || typeName.contains(QLatin1String("Database"), Qt::CaseInsensitive)) {
+        return kDatabase;
+    }
+    if (typeName.compare(QLatin1String("Cell"), Qt::CaseInsensitive) == 0
+        && !typeName.contains(QLatin1String("Content"), Qt::CaseInsensitive)) {
+        return kCell;
+    }
+    if (typeName.contains(QLatin1String("CellContent"), Qt::CaseInsensitive)
+        || typeName.compare(QLatin1String("Content"), Qt::CaseInsensitive) == 0) {
+        return kCellContent;
+    }
+    if (typeName.compare(QLatin1String("module"), Qt::CaseInsensitive) == 0
+        || receiver.compare(QLatin1String("room"), Qt::CaseInsensitive) == 0) {
+        return kRoomModule;
+    }
+
+    const QString recv = receiver.toLower();
+    if (recv == QLatin1String("room")) {
+        return kRoomModule;
+    }
+    if (recv == QLatin1String("db") || recv == QLatin1String("database")
+        || recv.endsWith(QLatin1String("_db"))) {
+        return kDatabase;
+    }
+    if (recv == QLatin1String("cell") || recv.endsWith(QLatin1String("_cell"))) {
+        return kCell;
+    }
+    if (recv == QLatin1String("cxt") || recv == QLatin1String("cxb")
+        || recv == QLatin1String("content") || recv == QLatin1String("layout")
+        || recv == QLatin1String("schematic") || recv == QLatin1String("symbol")
+        || recv == QLatin1String("block") || recv.startsWith(QLatin1String("cxt"))
+        || recv.endsWith(QLatin1String("_cxt")) || recv.endsWith(QLatin1String("_content"))) {
+        return kCellContent;
+    }
+    // Unknown receiver: no guess — wait for live dir() (avoids db methods on CellContent).
+    return {};
+}
+
+void MainWindow::notePythonBindings(const QString &code)
+{
+    static const QRegularExpression re(
+        QStringLiteral(R"(^\s*([A-Za-z_][\w]*)\s*=\s*(.+?)\s*(?:#.*)?$)"));
+    const QStringList lines = code.split(QLatin1Char('\n'));
+    for (QString line : lines) {
+        line = line.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#'))) {
+            continue;
+        }
+        const QRegularExpressionMatch m = re.match(line);
+        if (!m.hasMatch()) {
+            continue;
+        }
+        const QString name = m.captured(1);
+        const QString rhs = m.captured(2);
+        QString typeName;
+        if (rhs.contains(QRegularExpression(QStringLiteral(R"(\broom\.(open|create|from_\w+)\s*\()")))) {
+            typeName = QStringLiteral("Database");
+        } else if (rhs.contains(QRegularExpression(
+                       QStringLiteral(R"(\b(find_cell|get_or_create_cell)\s*\()")))) {
+            typeName = QStringLiteral("Cell");
+        } else if (rhs.contains(QRegularExpression(
+                       QStringLiteral(R"(\b(content|ensure_content|layout)\s*\()")))) {
+            typeName = QStringLiteral("CellContent");
+        } else if (rhs.trimmed() == QLatin1String("room")) {
+            typeName = QStringLiteral("module");
+        }
+        if (!typeName.isEmpty()) {
+            m_pythonVarTypes.insert(name, typeName);
+            m_pythonLiveAttrs.remove(name); // stale until next live dir()
+        }
+    }
+}
+
+void MainWindow::triggerPythonCompletion(bool requestLive)
+{
+    if (m_pythonCompleterInserting) {
+        return;
+    }
+    if (!m_pythonCompleter || !m_ui || !m_ui->editPythonCommand) {
+        return;
+    }
+    if (m_pythonCompleterWords.isEmpty()) {
+        refreshPythonCompleter();
+    }
+
+    int prefixStart = -1;
+    const QString prefix = pythonCompletionPrefix(&prefixStart);
+    const QString text = m_ui->editPythonCommand->toPlainText();
+    const bool afterDot =
+        prefixStart > 0 && prefixStart <= text.size()
+        && text.at(prefixStart - 1) == QLatin1Char('.');
+
+    // No lone empty-prefix popup except right after '.'.
+    if (!afterDot && prefix.isEmpty()) {
+        hidePythonCompleter();
+        return;
+    }
+
+    const QString receiver = afterDot ? pythonDotReceiver(prefixStart) : QString();
+    QStringList source = pythonCompletionSource(afterDot, receiver);
+    // Typed prefix: also pull matching symbols from the docs index.
+    if (!prefix.isEmpty()) {
+        for (const QString &w : m_pythonCompleterWords) {
+            if (w.startsWith(prefix, Qt::CaseInsensitive) && !source.contains(w, Qt::CaseInsensitive)) {
+                source << w;
+            }
+        }
+    }
+
+    QStringList filtered;
+    filtered.reserve(source.size());
+    for (const QString &w : source) {
+        if (prefix.isEmpty() || w.startsWith(prefix, Qt::CaseInsensitive)) {
+            filtered << w;
+        }
+    }
+    filtered.removeDuplicates();
+
+    if (afterDot && requestLive && !receiver.isEmpty() && m_pythonConsole
+        && m_pythonConsole->isRunning() && !m_pythonConsole->isBusy()
+        && !m_pythonAwaitingCompletions) {
+        m_pythonCompletionReceiver = receiver;
+        if (m_pythonConsole->requestCompletions(receiver)) {
+            m_pythonAwaitingCompletions = true;
+        }
+    }
+
+    if (filtered.isEmpty()) {
+        // Keep waiting for live attrs; don't flash an empty popup.
+        if (!(afterDot && m_pythonAwaitingCompletions)) {
+            hidePythonCompleter();
+        }
+        return;
+    }
+
+    m_pythonCompleter->clear();
+    for (const QString &w : filtered) {
+        m_pythonCompleter->addItem(w);
+    }
+    m_pythonCompleter->setCurrentRow(0);
+
+    QPlainTextEdit *editor = m_ui->editPythonCommand;
+    QRect cursorRect = editor->cursorRect();
+    const QPoint global = editor->viewport()->mapToGlobal(cursorRect.bottomLeft());
+    const int rowH = qMax(1, m_pythonCompleter->sizeHintForRow(0));
+    const int visible = qMin(10, filtered.size());
+    m_pythonCompleter->setFixedHeight(visible * rowH + 4);
+    m_pythonCompleter->setFixedWidth(
+        qMax(180, m_pythonCompleter->sizeHintForColumn(0)
+                      + m_pythonCompleter->frameWidth() * 2
+                      + m_pythonCompleter->verticalScrollBar()->sizeHint().width() + 8));
+    m_pythonCompleter->move(global);
+    m_pythonCompleter->show();
+    m_pythonCompleter->raise();
 }
 
 void MainWindow::appendPythonLog(const QString &text, bool isError)
@@ -4501,6 +5238,7 @@ void MainWindow::runPythonCommand()
     }
 
     pushPythonHistory(code);
+    notePythonBindings(code);
 
     echoPythonCode(code);
 
@@ -4537,6 +5275,11 @@ void MainWindow::onPythonConsoleFailed(const QString &reason)
 
 void MainWindow::onPythonCommandFinished(bool)
 {
+    if (m_pythonAwaitingCompletions) {
+        // Silent @@COMPLETE@@ finished — Command Line was never disabled.
+        m_pythonAwaitingCompletions = false;
+        return;
+    }
     m_ui->editPythonCommand->setEnabled(true);
     m_ui->editPythonCommand->setFocus(Qt::OtherFocusReason);
 }
@@ -4544,6 +5287,32 @@ void MainWindow::onPythonCommandFinished(bool)
 void MainWindow::onPythonLibmanCommand(const QJsonObject &cmd)
 {
     const QString op = cmd.value(QStringLiteral("cmd")).toString().trimmed().toLower();
+    if (op == QLatin1String("completions")) {
+        const QString receiver = cmd.value(QStringLiteral("receiver")).toString();
+        const QString typeName = cmd.value(QStringLiteral("type")).toString();
+        QStringList names;
+        const QJsonArray arr = cmd.value(QStringLiteral("names")).toArray();
+        names.reserve(arr.size());
+        for (const QJsonValue &v : arr) {
+            const QString n = v.toString();
+            if (!n.isEmpty()) {
+                names << n;
+            }
+        }
+        if (!receiver.isEmpty()) {
+            m_pythonLiveAttrs.insert(receiver, names);
+            if (!typeName.isEmpty()) {
+                m_pythonVarTypes.insert(receiver, typeName);
+            }
+        }
+        // Refresh popup from live attrs without kicking off another @@COMPLETE@@.
+        if (!receiver.isEmpty() && receiver == m_pythonCompletionReceiver
+            && m_ui && m_ui->editPythonCommand && m_ui->editPythonCommand->hasFocus()) {
+            triggerPythonCompletion(false);
+        }
+        return;
+    }
+
     const QString lib = cmd.value(QStringLiteral("library")).toString().trimmed();
     const QString path = cmd.value(QStringLiteral("path")).toString().trimmed();
     if(op.isEmpty() || lib.isEmpty() || path.isEmpty()) {

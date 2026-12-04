@@ -29,6 +29,8 @@ QVector<KeyBindingEntry> catalog()
          QStringLiteral("Exit"), KS(Qt::CTRL | Qt::Key_Q)},
         {QStringLiteral("reload"), QStringLiteral("View"),
          QStringLiteral("Reload"), KS(Qt::Key_F5)},
+        {QStringLiteral("help_api"), QStringLiteral("Window"),
+         QStringLiteral("ROOM API Help (F1)"), KS(Qt::Key_F1)},
         {QStringLiteral("projects_dialog"), QStringLiteral("Settings"),
          QStringLiteral("Projects…"), KS()},
         {QStringLiteral("tools_dialog"), QStringLiteral("Settings"),

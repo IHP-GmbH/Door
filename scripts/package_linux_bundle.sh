@@ -154,6 +154,53 @@ for dir in scripts keywords icons; do
     fi
 done
 
+# ROOM Python package + API HTML (POST_BUILD next to door in BUILD_DIR).
+for src in \
+    "$BUILD_DIR/python" \
+    "$BUILD_DIR/release/python" \
+    "$BUILD_DIR/bin/python"; do
+    if [[ -d "$src/room" ]]; then
+        cp -a "$src" "$DIST/python"
+        echo "Bundled Room Python from $src"
+        break
+    fi
+done
+for src in \
+    "$BUILD_DIR/docs/room-html" \
+    "$BUILD_DIR/release/docs/room-html" \
+    "$BUILD_DIR/bin/docs/room-html"; do
+    if [[ -f "$src/python.html" ]]; then
+        mkdir -p "$DIST/docs"
+        cp -a "$src" "$DIST/docs/room-html"
+        echo "Bundled ROOM API HTML docs from $src"
+        break
+    fi
+done
+# Fallback: copy from Room checkout if build tree was cleaned.
+if [[ ! -f "$DIST/docs/room-html/python.html" ]]; then
+    for src in \
+        "${DOOR_ROOM_SOURCE_DIR:-}/docs/html" \
+        "$ROOT/.deps/Room/docs/html" \
+        "$ROOT/../Room/docs/html"; do
+        if [[ -f "$src/python.html" ]]; then
+            mkdir -p "$DIST/docs"
+            cp -a "$src" "$DIST/docs/room-html"
+            echo "Bundled ROOM API HTML docs from $src"
+            break
+        fi
+    done
+fi
+for py in \
+    "$BUILD_DIR/python/door_console.py" \
+    "$BUILD_DIR/door_console.py" \
+    "$ROOT/python/door_console.py"; do
+    if [[ -f "$py" ]]; then
+        mkdir -p "$DIST/python"
+        cp -a "$py" "$DIST/python/door_console.py"
+        break
+    fi
+done
+
 cat >"$DIST/door-run.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail

@@ -182,6 +182,9 @@ set(SOURCES
     src/lstreamcellreader.cpp
     src/mainwindow.cpp
     src/python_console.cpp
+    src/roomapidocindex.cpp
+    src/roomapihelppanel.cpp
+    src/pythonsyntaxhighlighter.cpp
     src/assistant/assistantmcp.cpp
     src/assistant/assistantagent.cpp
     src/assistant/assistantchatpanel.cpp
@@ -260,6 +263,9 @@ set(HEADERS
     src/mainwindow.h
     src/python_console.h
     src/room_python_path.h
+    src/roomapidocindex.h
+    src/roomapihelppanel.h
+    src/pythonsyntaxhighlighter.h
     src/assistant/assistantmcp.h
     src/assistant/assistantagent.h
     src/assistant/assistantchatpanel.h
@@ -426,6 +432,16 @@ if(DOOR_DEPLOY_ROOM_PYTHON)
                     "$<TARGET_FILE_DIR:door>/python/room"
             COMMENT "Deploying Room Python package next to door"
         )
+        if(EXISTS "${DOOR_ROOM_SOURCE_DIR}/docs/html/python.html")
+            add_custom_command(TARGET door POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E make_directory
+                        "$<TARGET_FILE_DIR:door>/docs"
+                COMMAND ${CMAKE_COMMAND} -E copy_directory
+                        "${DOOR_ROOM_SOURCE_DIR}/docs/html"
+                        "$<TARGET_FILE_DIR:door>/docs/room-html"
+                COMMENT "Deploying Room Python API HTML docs next to door"
+            )
+        endif()
         if(TARGET room_c)
             add_dependencies(door room_c)
             add_custom_command(TARGET door POST_BUILD

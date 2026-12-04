@@ -38,10 +38,15 @@ class SnapshotView;
 class ProjectEditor;
 class PythonConsole;
 class QPlainTextEdit;
+class QListWidget;
+class QShortcut;
+class QSplitter;
 class AssistantChatPanel;
 class AssistantMcp;
 class AssistantAgent;
 class RoomMcpClient;
+class RoomApiHelpPanel;
+class PythonSyntaxHighlighter;
 
 namespace Ui {
 class MainWindow;
@@ -292,8 +297,13 @@ private slots:
     void                                on_actionShow_Messages_toggled(bool);
     void                                on_actionShow_Command_Line_toggled(bool);
     void                                on_actionShow_Assistant_toggled(bool);
+    void                                on_actionShow_API_Help_toggled(bool);
+    void                                on_actionRoom_API_Help_triggered();
     void                                refreshSnapshot();
     void                                runPythonCommand();
+    void                                showRoomApiHelpForSymbol(const QString &symbol = QString());
+    void                                ensureRoomApiHelpPanel(bool show);
+    QString                             helpSymbolFromContext() const;
     void                                onPythonConsoleOutput(const QString &text);
     void                                onPythonConsoleStarted(const QString &detail);
     void                                onPythonConsoleFailed(const QString &reason);
@@ -338,6 +348,20 @@ private:
     void                                warmWslForXschemIfNeeded();
     void                                updateMessagesPanelVisibility();
     void                                setupPythonConsole();
+    void                                setupPythonCompleter();
+    void                                refreshPythonCompleter();
+    void                                hidePythonCompleter();
+    bool                                pythonCompleterVisible() const;
+    QString                             pythonIdentifierUnderCursor() const;
+    QString                             pythonCompletionPrefix(int *prefixStart = nullptr) const;
+    /*! Identifier immediately left of the ``.`` being completed (e.g. ``db`` in ``db.``). */
+    QString                             pythonDotReceiver(int prefixStart) const;
+    QStringList                         pythonCompletionSource(bool afterDot, const QString &receiver) const;
+    void                                notePythonBindings(const QString &code);
+    void                                triggerPythonCompletion(bool requestLive = true);
+    void                                insertPythonCompletion(const QString &completion);
+    bool                                acceptPythonCompleter();
+    void                                movePythonCompleter(int delta);
     void                                setupAssistant();
     void                                registerAssistantMcpTools();
     void                                configureAssistantAgent();
@@ -680,7 +704,19 @@ private:
     SnapshotView                       *m_snapshotView = nullptr;         /*!< Schematic/symbol thumbnail under the view list. */
     quint64                             m_snapshotRequestId = 0;          /*!< Ignores stale async snapshot results. */
     ProjectEditor                      *m_projectEditor = nullptr;        /*!< .projects editor pane in the main splitter. */
+    RoomApiHelpPanel                   *m_roomApiHelp = nullptr;          /*!< Full-height ROOM Python API help pane. */
+    QSplitter                          *m_roomApiHelpSplitter = nullptr;  /*!< Horizontal host: main UI | API Help (full height). */
+    QShortcut                          *m_apiHelpShortcut = nullptr;      /*!< F1 / help_api → context ROOM API help. */
     PythonConsole                      *m_pythonConsole = nullptr;        /*!< Persistent Python REPL with ROOM preloaded. */
+    PythonSyntaxHighlighter            *m_pythonHighlighter = nullptr;    /*!< Syntax colors for Command Line input. */
+    PythonSyntaxHighlighter            *m_messagesPythonHighlighter = nullptr; /*!< ``>>>`` / ``...`` lines in Messages. */
+    QListWidget                        *m_pythonCompleter = nullptr;      /*!< Custom completion popup (not QCompleter). */
+    QStringList                         m_pythonCompleterWords;           /*!< Full completer dictionary (API + keywords). */
+    bool                                m_pythonCompleterInserting = false; /*!< Guard against textChanged re-entrancy. */
+    QHash<QString, QString>             m_pythonVarTypes;                 /*!< Inferred / live type name per binding (db→Database). */
+    QHash<QString, QStringList>         m_pythonLiveAttrs;                /*!< Last ``dir(name)`` from the REPL. */
+    bool                                m_pythonAwaitingCompletions = false; /*!< Silent @@COMPLETE@@ in flight. */
+    QString                             m_pythonCompletionReceiver;       /*!< Receiver last queried for live attrs. */
     QStringList                         m_pythonHistory;                  /*!< Command Line history (newest at end). */
     int                                 m_pythonHistoryIndex = -1;        /*!< Browse index; -1 = editing a new/draft line. */
     QString                             m_pythonHistoryDraft;             /*!< Text saved when Up starts history browse. */

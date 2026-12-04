@@ -27,11 +27,15 @@ public:
 
     bool                                isRunning() const;
     bool                                isBusy() const;
+    /*! True while a silent ``@@COMPLETE@@`` round-trip is in flight (UI stays enabled). */
+    bool                                isCompletionRequest() const { return m_completionRequest; }
 
 public slots:
     void                                start();
     void                                stop();
     void                                execute(const QString &code);
+    /*! Ask the REPL for ``dir(expr)`` without echoing to Messages (``@@COMPLETE@@``). */
+    bool                                requestCompletions(const QString &expr);
 
 signals:
     void                                started(const QString &detail);
@@ -57,6 +61,7 @@ private:
     QByteArray                          m_stdoutBuffer;
     QString                             m_lineBuffer;
     bool                                m_busy = false;
+    bool                                m_completionRequest = false;
 };
 
 #endif // PYTHON_CONSOLE_H
