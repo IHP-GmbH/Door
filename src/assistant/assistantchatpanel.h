@@ -105,6 +105,8 @@ private:
     QString buildHeuristicReply(const QString &userText) const;
     void pushInputHistory(const QString &text);
     bool recallInputHistory(int delta);
+    void loadInputHistory();
+    void saveInputHistory() const;
     static QString tipsText();
     static QIcon makeSendStopIcon(bool stop, const QColor &fill, const QColor &glyph);
 

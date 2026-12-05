@@ -35,6 +35,7 @@
 #include <QPlainTextEdit>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QSettings>
 #include <QStyle>
 #include <QTextCursor>
 #include <QTimer>
@@ -46,6 +47,9 @@
 #include <QtMath>
 
 namespace {
+
+constexpr int kMaxInputHistory = 200;
+const char *kInputHistorySettingsKey = "Assistant/InputHistory";
 
 class ShimmerLabel : public QLabel
 {
@@ -131,7 +135,7 @@ QString AssistantChatPanel::tipsText()
         "DOOR / ROOM Assistant (MCP shortcuts without LLM)\n"
         "\n"
         "• Enter = send, Shift+Enter = new line\n"
-        "• Up / Down = previous / next sent message\n"
+        "• Up / Down = previous / next sent message (kept across sessions)\n"
         "• list tools — registered tools\n"
         "• get app state — current library / cell / view\n"
         "\n"
@@ -237,6 +241,8 @@ AssistantChatPanel::AssistantChatPanel(QWidget *parent)
 
     connect(m_sendBtn, &QToolButton::clicked, this, &AssistantChatPanel::onSendClicked);
     connect(m_infoBtn, &QToolButton::clicked, this, &AssistantChatPanel::showTips);
+
+    loadInputHistory();
 }
 
 /*!*******************************************************************************************************************
@@ -483,7 +489,29 @@ QString AssistantChatPanel::buildHeuristicReply(const QString &userText) const
 }
 
 /*!*******************************************************************************************************************
- * \brief Appends a sent message to input history (deduped consecutive, capped at 200).
+ * \brief Loads sent-message history from QSettings (DOOR / Assistant/InputHistory).
+ **********************************************************************************************************************/
+void AssistantChatPanel::loadInputHistory()
+{
+    QSettings settings(QStringLiteral("DOOR"));
+    m_inputHistory = settings.value(QLatin1String(kInputHistorySettingsKey)).toStringList();
+    while (m_inputHistory.size() > kMaxInputHistory)
+        m_inputHistory.removeFirst();
+    m_inputHistoryIndex = -1;
+    m_inputHistoryDraft.clear();
+}
+
+/*!*******************************************************************************************************************
+ * \brief Persists sent-message history for Up/Down recall across sessions.
+ **********************************************************************************************************************/
+void AssistantChatPanel::saveInputHistory() const
+{
+    QSettings settings(QStringLiteral("DOOR"));
+    settings.setValue(QLatin1String(kInputHistorySettingsKey), m_inputHistory);
+}
+
+/*!*******************************************************************************************************************
+ * \brief Appends a sent message to input history (deduped consecutive, capped, persisted).
  **********************************************************************************************************************/
 void AssistantChatPanel::pushInputHistory(const QString &text)
 {
@@ -496,11 +524,11 @@ void AssistantChatPanel::pushInputHistory(const QString &text)
         return;
     }
     m_inputHistory.append(trimmed);
-    constexpr int kMaxHistory = 200;
-    while (m_inputHistory.size() > kMaxHistory)
+    while (m_inputHistory.size() > kMaxInputHistory)
         m_inputHistory.removeFirst();
     m_inputHistoryIndex = -1;
     m_inputHistoryDraft.clear();
+    saveInputHistory();
 }
 
 /*!*******************************************************************************************************************
