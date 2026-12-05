@@ -14,5 +14,5 @@ cd "$PDK_ROOT/$PDK/libs.tech/verilog-a"
 source ./openvaf-compile-va.sh
 ls -la "$PDK_ROOT/$PDK/libs.tech/ngspice/osdi/"
 
-ngspice -b /mnt/c/Users/anton/Documents/LibMan/tests/data/_invcheck/inverter_smoke.sp 2>&1 | tail -25
+ngspice -b /mnt/c/Users/anton/Documents/Door/tests/data/_invcheck/inverter_smoke.sp 2>&1 | tail -25
 ls -la /tmp/inverter_smoke.raw

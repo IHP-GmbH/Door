@@ -8,7 +8,7 @@ export PATH="$HOME/.local/bin:/usr/bin:/bin:$PATH"
 XSCHEM_ROOT="/mnt/c/Users/anton/Documents/XSchem-coredb"
 SIM_DIR="/tmp/inv_core_sim"
 TB_DIR="/mnt/c/Users/anton/Documents/IHP-AnalogAcademy/modules/module_0_foundations"
-CORE_EXPORT="/mnt/c/Users/anton/Documents/LibMan/tests/data/_invcheck/_xschem_sim.sch"
+CORE_EXPORT="/mnt/c/Users/anton/Documents/Door/tests/data/_invcheck/_xschem_sim.sch"
 
 rm -rf "$SIM_DIR"
 mkdir -p "$SIM_DIR"
