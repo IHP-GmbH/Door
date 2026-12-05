@@ -27,9 +27,13 @@
 #include "room/room_path_utils.h"
 #include "room/roomcellreader.h"
 #include "libman_test_mode.h"
+#include "room_import_service.h"
 #ifndef LIBMAN_NO_ROOM
 #include "room_json_io.h"
 #endif
+
+#include <QApplication>
+#include <QEventLoop>
 
 /*!*********************************************************************************************************************
  * \brief Displays menu for view widget.
@@ -229,48 +233,112 @@ void MainWindow::showViewMenu(const QPoint &pos)
             menu->addAction(viewInfo);
             addAction(viewInfo);
 
-            // ROOM JSON exchange (schematic / symbol only) — Door still lists *.room.
-            bool schematicOrSymbol = false;
+            // Native GDS/OAS/sch/sym → ROOM, or JSON↔binary for existing *.room.
+            const QString libNameForConvert = getCurrentLibraryName();
+            const QString cellForConvert = getCurrentGroupName();
+            bool hasLayoutNative = false;
+            bool hasSchKnown = false;
+            bool hasSchUnknown = false;
+            bool hasRoomJsonToggle = false;
+            bool roomIsJson = false;
             for(QTreeWidgetItem *it : items) {
                 if(!it) {
                     continue;
                 }
                 const QString vn = it->text(0).trimmed().toLower();
-                if(vn == QStringLiteral("schematic") || vn == QStringLiteral("symbol")) {
-                    schematicOrSymbol = true;
-                    break;
+                const QString path = getViewPath(libNameForConvert, cellForConvert, vn);
+                if(path.isEmpty() || !QFileInfo::exists(path)) {
+                    continue;
                 }
-            }
-            if(schematicOrSymbol) {
-                // Same *.room path; content toggles JSON ↔ Cap’n Proto (isJsonRoom).
-                const QString viewPath = getViewPath(getCurrentLibraryName(), getCurrentGroupName(),
-                                                     items.first()->text(0).trimmed());
-                const QString absRoom = QFileInfo(viewPath).absoluteFilePath();
-                if(QFileInfo::exists(absRoom)) {
-                    menu->addSeparator();
+                const QString suffix = QFileInfo(path).suffix().trimmed().toLower();
+                const int type = it->data(0, RoleType).toInt();
+                if(type == ItemViewGds || vn == QStringLiteral("gds")
+                   || suffix == QStringLiteral("gds") || suffix == QStringLiteral("gds2")
+                   || suffix == QStringLiteral("gdsii")) {
+                    hasLayoutNative = true;
+                    continue;
+                }
+                if(type == ItemViewOas || vn == QStringLiteral("oas") || vn == QStringLiteral("oasis")
+                   || suffix == QStringLiteral("oas") || suffix == QStringLiteral("oasis")
+                   || path.endsWith(QStringLiteral(".oas.gz"), Qt::CaseInsensitive)) {
+                    hasLayoutNative = true;
+                    continue;
+                }
+                if(path.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive)
+                   && (vn == QStringLiteral("schematic") || vn == QStringLiteral("symbol")
+                       || isSchematicLikeView(vn))) {
+                    hasRoomJsonToggle = true;
 #ifndef LIBMAN_NO_ROOM
-                    const bool jsonContent =
-                        room::RoomJsonIo::isJsonRoom(absRoom.toStdString());
-#else
-                    const bool jsonContent = false;
+                    roomIsJson = room::RoomJsonIo::isJsonRoom(path.toStdString());
 #endif
-                    if(jsonContent) {
-                        QAction *toRoom = new QAction(tr("Convert to &ROOM"), this);
-                        toRoom->setStatusTip(
-                            tr("Replace JSON content of this *.room with Cap’n Proto binary."));
-                        connect(toRoom, &QAction::triggered, this,
-                                &MainWindow::convertSelectedViewToRoom);
-                        menu->addAction(toRoom);
+                    continue;
+                }
+                if(suffix == QStringLiteral("sch") || suffix == QStringLiteral("sym")
+                   || suffix == QStringLiteral("qsch")
+                   || isSchematicLikeView(vn)) {
+                    if(path.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive)) {
+                        continue;
+                    }
+                    const auto kind = CoreImportService::detectSchematicKind(path);
+                    if(kind == CoreImportService::SchematicKind::Unknown) {
+                        hasSchUnknown = true;
                     } else {
-                        QAction *toJson = new QAction(tr("Convert to &JSON"), this);
-                        toJson->setStatusTip(
-                            tr("Replace Cap’n Proto content of this *.room with room-json text."));
-                        connect(toJson, &QAction::triggered, this,
-                                &MainWindow::convertSelectedViewToJson);
-                        menu->addAction(toJson);
+                        hasSchKnown = true;
                     }
                 }
             }
+
+            if(hasLayoutNative || hasSchKnown || hasSchUnknown || hasRoomJsonToggle) {
+                menu->addSeparator();
+            }
+
+            if(hasRoomJsonToggle) {
+                if(roomIsJson) {
+                    QAction *toRoom = new QAction(tr("Convert JSON to &ROOM binary"), this);
+                    toRoom->setStatusTip(
+                        tr("Replace JSON content of this *.room with Cap’n Proto binary."));
+                    connect(toRoom, &QAction::triggered, this,
+                            &MainWindow::convertSelectedViewToRoom);
+                    menu->addAction(toRoom);
+                } else {
+                    QAction *toJson = new QAction(tr("Convert to &JSON"), this);
+                    toJson->setStatusTip(
+                        tr("Replace Cap’n Proto content of this *.room with room-json text."));
+                    connect(toJson, &QAction::triggered, this,
+                            &MainWindow::convertSelectedViewToJson);
+                    menu->addAction(toJson);
+                }
+            }
+
+#ifndef LIBMAN_NO_ROOM
+            if(hasLayoutNative || hasSchKnown) {
+                QAction *toRoomNative = new QAction(tr("Convert to &ROOM"), this);
+                toRoomNative->setStatusTip(
+                    tr("Convert selected GDS/OAS/schematic/symbol file(s) into ROOM views."));
+                connect(toRoomNative, &QAction::triggered, this, [this]() {
+                    convertSelectedViewsToRoom(-1);
+                });
+                menu->addAction(toRoomNative);
+            }
+            if(hasSchUnknown) {
+                const QString subTitle = (hasLayoutNative || hasSchKnown)
+                    ? tr("Convert schematic as…")
+                    : tr("Convert to ROOM");
+                QMenu *asMenu = menu->addMenu(subTitle);
+                asMenu->setStatusTip(
+                    tr("Schematic format unclear — choose Qucs or Xschem converter."));
+                QAction *asQucs = asMenu->addAction(tr("&Qucs"));
+                asQucs->setStatusTip(tr("Import selected .sch/.sym via qucs_to_room."));
+                connect(asQucs, &QAction::triggered, this, [this]() {
+                    convertSelectedViewsToRoom(static_cast<int>(CoreImportService::Format::Qucs));
+                });
+                QAction *asXschem = asMenu->addAction(tr("&Xschem"));
+                asXschem->setStatusTip(tr("Import selected .sch/.sym via xschem_to_room."));
+                connect(asXschem, &QAction::triggered, this, [this]() {
+                    convertSelectedViewsToRoom(static_cast<int>(CoreImportService::Format::Xschem));
+                });
+            }
+#endif
         }
 
         if(isLayoutXorMenuCandidate(items.first())) {
@@ -889,6 +957,7 @@ void MainWindow::addNewEmSetupView()
 QString MainWindow::preferredLayoutPathForEmSetup(const QString &libName,
                                                   const QString &cellName) const
 {
+    // ROOM layout is the default source for EM setup (layout_room → GDS on Run).
     const QStringList prefer{QStringLiteral("layout"), QStringLiteral("gds"),
                              QStringLiteral("oas"), QStringLiteral("lstr")};
     for (const QString &view : prefer) {
@@ -1924,6 +1993,183 @@ void MainWindow::convertSelectedViewToRoom()
     }
     const QString viewPath = getViewPath(libName, groupName, viewName);
     convertJsonSiblingToRoom(viewPath);
+}
+
+void MainWindow::convertSelectedViewsToRoom(int forcedSchematicFormat)
+{
+#ifndef LIBMAN_NO_ROOM
+    const QString libName = getCurrentLibraryName();
+    const QString cellName = getCurrentGroupName();
+    if(libName.isEmpty() || cellName.isEmpty()) {
+        error(tr("No library/cell selected."), false);
+        return;
+    }
+
+    const QList<QTreeWidgetItem *> items = m_ui->listViews->selectedItems();
+    if(items.isEmpty()) {
+        error(tr("Select a view to convert."), false);
+        return;
+    }
+
+    const bool forceQucs =
+        forcedSchematicFormat == static_cast<int>(CoreImportService::Format::Qucs);
+    const bool forceXschem =
+        forcedSchematicFormat == static_cast<int>(CoreImportService::Format::Xschem);
+
+    QStringList gdsSources;
+    QStringList oasSources;
+    QStringList qucsSources;
+    QStringList xschemSources;
+
+    for(QTreeWidgetItem *it : items) {
+        if(!it) {
+            continue;
+        }
+        const QString vn = it->text(0).trimmed().toLower();
+        const QString path = getViewPath(libName, cellName, vn);
+        if(path.isEmpty() || !QFileInfo::exists(path)) {
+            continue;
+        }
+        if(path.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive)) {
+            continue;
+        }
+
+        const QString suffix = QFileInfo(path).suffix().trimmed().toLower();
+        const int type = it->data(0, RoleType).toInt();
+
+        const bool isOas = type == ItemViewOas || vn == QStringLiteral("oas")
+            || vn == QStringLiteral("oasis") || suffix == QStringLiteral("oas")
+            || suffix == QStringLiteral("oasis")
+            || path.endsWith(QStringLiteral(".oas.gz"), Qt::CaseInsensitive);
+        const bool isGds = type == ItemViewGds || vn == QStringLiteral("gds")
+            || suffix == QStringLiteral("gds") || suffix == QStringLiteral("gds2")
+            || suffix == QStringLiteral("gdsii");
+        const bool isLayout = isGds || isOas;
+
+        // Forced Qucs/Xschem is only for ambiguous schematics (submenu), not layout.
+        if(isLayout) {
+            if(forceQucs || forceXschem) {
+                continue;
+            }
+            if(isGds) {
+                if(!gdsSources.contains(path)) {
+                    gdsSources << path;
+                }
+            } else if(!oasSources.contains(path)) {
+                oasSources << path;
+            }
+            continue;
+        }
+        if(!(suffix == QStringLiteral("sch") || suffix == QStringLiteral("sym")
+             || suffix == QStringLiteral("qsch") || isSchematicLikeView(vn))) {
+            continue;
+        }
+
+        const auto kind = CoreImportService::detectSchematicKind(path);
+        CoreImportService::Format fmt = CoreImportService::Format::Xschem;
+        if(forceQucs || forceXschem) {
+            // Submenu is for unclear files only — leave already-detected ones alone.
+            if(kind != CoreImportService::SchematicKind::Unknown) {
+                continue;
+            }
+            fmt = forceQucs ? CoreImportService::Format::Qucs
+                            : CoreImportService::Format::Xschem;
+        } else {
+            if(kind == CoreImportService::SchematicKind::Unknown) {
+                info(tr("  skip %1 — schematic format unclear (use Convert to ROOM → Qucs/Xschem)")
+                         .arg(QFileInfo(path).fileName()),
+                     false);
+                continue;
+            }
+            fmt = (kind == CoreImportService::SchematicKind::Qucs)
+                ? CoreImportService::Format::Qucs
+                : CoreImportService::Format::Xschem;
+        }
+        if(fmt == CoreImportService::Format::Qucs) {
+            if(!qucsSources.contains(path)) {
+                qucsSources << path;
+            }
+        } else if(!xschemSources.contains(path)) {
+            xschemSources << path;
+        }
+    }
+
+    if(gdsSources.isEmpty() && oasSources.isEmpty() && qucsSources.isEmpty()
+       && xschemSources.isEmpty()) {
+        error(tr("Nothing to convert on the selected view(s)."), false);
+        return;
+    }
+
+    QString encoding = QStringLiteral("ROOM");
+    if(m_properties && m_properties->exists(QStringLiteral("SchematicSymbolFormat"))) {
+        encoding = m_properties->get<QString>(QStringLiteral("SchematicSymbolFormat")).trimmed().toUpper();
+    }
+    const bool wantJson = (encoding == QLatin1String("JSON"));
+
+    info(tr("Convert view(s) to ROOM in '%1/%2'…").arg(libName, cellName), true);
+
+    CoreImportService service(this);
+    const CoreImportService::LogCallback logCb = [this](const QString &line) {
+        info(line, false);
+        QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+    };
+
+    QVector<CoreImportService::ImportItemResult> results;
+    auto runBatch = [&](CoreImportService::Format format, const QStringList &sources) {
+        if(sources.isEmpty()) {
+            return;
+        }
+        info(tr("Running %1 on %2 file(s)…")
+                 .arg(CoreImportService::converterBaseName(format),
+                      QString::number(sources.size())),
+             false);
+        results += service.importFiles(format, libName, sources, /*overwriteExisting=*/true, logCb,
+                                       cellName);
+    };
+
+    runBatch(CoreImportService::Format::Gds, gdsSources);
+    runBatch(CoreImportService::Format::Oas, oasSources);
+    runBatch(CoreImportService::Format::Qucs, qucsSources);
+    runBatch(CoreImportService::Format::Xschem, xschemSources);
+
+    int ok = 0;
+    int fail = 0;
+    for(const CoreImportService::ImportItemResult &r : results) {
+        if(r.success) {
+            ++ok;
+            info(tr("  OK %1 → %2")
+                     .arg(QDir::toNativeSeparators(r.sourcePath),
+                          QDir::toNativeSeparators(r.destinationPath)),
+                 false);
+            if(wantJson && !r.destinationPath.isEmpty()
+               && (r.destinationPath.contains(QStringLiteral(".schematic.room"))
+                   || r.destinationPath.contains(QStringLiteral(".symbol.room")))) {
+                if(convertRoomViewToJson(r.destinationPath)) {
+                    info(tr("  encoded as JSON: %1")
+                             .arg(QDir::toNativeSeparators(r.destinationPath)),
+                         false);
+                }
+            }
+        } else {
+            ++fail;
+            error(tr("  FAIL %1: %2")
+                      .arg(QDir::toNativeSeparators(r.sourcePath), r.message),
+                  false);
+        }
+    }
+
+    info(tr("Convert to ROOM finished: %1 ok, %2 failed.").arg(ok).arg(fail), false);
+
+    if(!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    } else {
+        setStateChanged();
+    }
+    loadViews(libName, cellName);
+#else
+    Q_UNUSED(forcedSchematicFormat);
+    error(tr("Convert to ROOM requires ROOM support."), false);
+#endif
 }
 
 /*!*********************************************************************************************************************

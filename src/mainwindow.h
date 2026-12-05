@@ -241,6 +241,8 @@ private slots:
     void                                convertSelectedViewToJson();
     void                                convertSelectedViewToRoom();
     void                                convertSelectedGroupsToRoom();
+    /*! Convert selected native GDS/OAS/sch/sym views to ROOM (optional forced sch format). */
+    void                                convertSelectedViewsToRoom(int forcedSchematicFormat = -1);
     bool                                cellHasRoomSchematicOrSymbol(const QString &libName,
                                                                      const QString &cellName) const;
     void                                showGroupInfo();

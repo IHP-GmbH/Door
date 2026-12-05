@@ -3,6 +3,7 @@
 #include <QDebug>
 #include <QScreen>
 #include <QProcess>
+#include <QProcessEnvironment>
 #include <QVariant>
 #include <QFileInfo>
 #include <QSettings>
@@ -64,6 +65,7 @@
 #include "keybindings.h"
 #include "keybindingsdialog.h"
 #include "libman_test_mode.h"
+#include "room/converter_paths.h"
 
 namespace {
 
@@ -585,6 +587,8 @@ void MainWindow::loadSettings()
             }
         }
         m_properties->set(QStringLiteral("RoomPath"), roomPath);
+        // Point EMStudio at Door's ROOMZ-aware room_to_gds (not stale Documents/Room/build).
+        syncEmStudioRoomConverterPreferences(roomPath);
     }
 
     QString schematicSymbolFormat = QStringLiteral("ROOM");
@@ -773,13 +777,15 @@ void MainWindow::on_actionTools_triggered()
 
     // Persist RoomPath immediately so PythonConsole / MCP pick it up without restarting Door.
     {
+        QString roomPath;
+        if (m_properties->exists(QStringLiteral("RoomPath"))) {
+            roomPath = m_properties->get<QString>(QStringLiteral("RoomPath")).trimmed();
+        }
         QSettings settings(getSettingsHeaderName());
         settings.beginGroup(QStringLiteral("Tools"));
-        settings.setValue(QStringLiteral("RoomPath"),
-                          m_properties->exists(QStringLiteral("RoomPath"))
-                              ? m_properties->get<QString>(QStringLiteral("RoomPath")).trimmed()
-                              : QString());
+        settings.setValue(QStringLiteral("RoomPath"), roomPath);
         settings.endGroup();
+        syncEmStudioRoomConverterPreferences(roomPath);
     }
 
     persistAssistantSettings();
@@ -2707,7 +2713,31 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
         }
         emstudio = resolveToolLaunchPath(emstudio);
         if(!modelPath.isEmpty() && !emstudio.isEmpty() && QFileInfo::exists(emstudio)) {
-            if(!QProcess::startDetached(emstudio, QStringList() << modelPath)) {
+            QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+            const QString roomToGds =
+                findCoreConverterExecutable(QStringLiteral("room_to_gds"));
+            if (!roomToGds.isEmpty()) {
+                env.insert(QStringLiteral("ROOM_TO_GDS"),
+                           QDir::toNativeSeparators(roomToGds));
+            }
+            QString roomPath;
+            if (m_properties && m_properties->exists(QStringLiteral("RoomPath"))) {
+                roomPath = m_properties->get<QString>(QStringLiteral("RoomPath")).trimmed();
+            }
+            if (roomPath.isEmpty()) {
+                roomPath = configuredRoomPathFromSettings();
+            }
+            if (!roomPath.isEmpty()) {
+                env.insert(QStringLiteral("ROOM_PATH"),
+                           QDir::toNativeSeparators(roomPath));
+            }
+            syncEmStudioRoomConverterPreferences(roomPath);
+
+            QProcess proc;
+            proc.setProgram(emstudio);
+            proc.setArguments(QStringList() << modelPath);
+            proc.setProcessEnvironment(env);
+            if (!proc.startDetached()) {
                 error(tr("Failed to start EMStudio:\n%1").arg(emstudio), false);
             }
             return;

@@ -376,23 +376,6 @@ void MainWindow::convertSelectedGroupsToRoom()
             || suffix == QLatin1String("qsch");
     };
 
-    const auto detectFormat = [](const QString &path) -> CoreImportService::Format {
-        const QString norm = QDir::fromNativeSeparators(path).toLower();
-        const QString suffix = QFileInfo(path).suffix().trimmed().toLower();
-        if (suffix == QLatin1String("sym")) {
-            // Qucs also has .sym under libs.tech/qucs-s/symbols — prefer path hint.
-            if (norm.contains(QStringLiteral("/qucs")) || norm.contains(QStringLiteral("qucs-s"))) {
-                return CoreImportService::Format::Qucs;
-            }
-            return CoreImportService::Format::Xschem;
-        }
-        if (norm.contains(QStringLiteral("/qucs")) || norm.contains(QStringLiteral("qucs-s"))
-            || norm.contains(QStringLiteral("qucs-examples"))) {
-            return CoreImportService::Format::Qucs;
-        }
-        return CoreImportService::Format::Xschem;
-    };
-
     QStringList xschemSources;
     QStringList qucsSources;
     int skippedCells = 0;
@@ -446,12 +429,16 @@ void MainWindow::convertSelectedGroupsToRoom()
         }
 
         for (const QString &src : cellSources) {
-            if (detectFormat(src) == CoreImportService::Format::Qucs) {
+            const auto kind = CoreImportService::detectSchematicKind(src);
+            if (kind == CoreImportService::SchematicKind::Qucs) {
                 if (!qucsSources.contains(src)) {
                     qucsSources << src;
                 }
-            } else if (!xschemSources.contains(src)) {
-                xschemSources << src;
+            } else {
+                // Unknown .sch defaults to Xschem for cell-level batch (View menu asks).
+                if (!xschemSources.contains(src)) {
+                    xschemSources << src;
+                }
             }
         }
     }

@@ -11,6 +11,7 @@
 #include <QCoreApplication>
 #include <QEventLoop>
 #include <QElapsedTimer>
+#include <QTextStream>
 namespace {
 
 QString cellNameFromSource(const QString &sourcePath)
@@ -107,11 +108,56 @@ QString CoreImportService::converterBaseName(Format format)
     return {};
 }
 
+CoreImportService::SchematicKind CoreImportService::detectSchematicKind(const QString &sourcePath)
+{
+    const QString norm = QDir::fromNativeSeparators(sourcePath).toLower();
+    const QString suffix = QFileInfo(sourcePath).suffix().trimmed().toLower();
+
+    if (suffix == QLatin1String("qsch")) {
+        return SchematicKind::Qucs;
+    }
+
+    const bool pathLooksQucs = norm.contains(QStringLiteral("/qucs"))
+        || norm.contains(QStringLiteral("qucs-s"))
+        || norm.contains(QStringLiteral("qucs-examples"));
+
+    QFile file(sourcePath);
+    if (file.open(QIODevice::ReadOnly)) {
+        const QByteArray head = file.read(4096);
+        const QString text = QString::fromUtf8(head);
+        if (text.contains(QStringLiteral("<Qucs Schematic"), Qt::CaseInsensitive)
+            || text.contains(QStringLiteral("Qucs Schematic"), Qt::CaseInsensitive)) {
+            return SchematicKind::Qucs;
+        }
+        if (text.contains(QStringLiteral("xschem version"), Qt::CaseInsensitive)
+            || text.contains(QStringLiteral("v {xschem"), Qt::CaseInsensitive)) {
+            return SchematicKind::Xschem;
+        }
+        // Xschem symbols often start with the same header; bare pin/line records are weaker.
+        if (suffix == QLatin1String("sym")
+            && (text.contains(QLatin1Char('\n') + QStringLiteral("B "))
+                || text.startsWith(QStringLiteral("v {")))) {
+            return pathLooksQucs ? SchematicKind::Qucs : SchematicKind::Xschem;
+        }
+    }
+
+    if (pathLooksQucs) {
+        return SchematicKind::Qucs;
+    }
+    if (suffix == QLatin1String("sym")) {
+        // Default .sym without Qucs path/header → Xschem device symbol.
+        return SchematicKind::Xschem;
+    }
+    // Bare .sch with no header/path hint — ask the user.
+    return SchematicKind::Unknown;
+}
+
 QVector<CoreImportService::ImportItemResult> CoreImportService::importFiles(Format format,
                                                                               const QString &libraryName,
                                                                               const QStringList &sourceFiles,
                                                                               bool overwriteExisting,
-                                                                              const LogCallback &logCallback) const
+                                                                              const LogCallback &logCallback,
+                                                                              const QString &preferredCellName) const
 {
     QVector<ImportItemResult> results;
     results.reserve(sourceFiles.size());
@@ -121,7 +167,8 @@ QVector<CoreImportService::ImportItemResult> CoreImportService::importFiles(Form
             logCallback(QStringLiteral("Converting %1...").arg(QFileInfo(sourcePath).fileName()));
         }
 
-        ImportItemResult result = importOne(format, libraryName, sourcePath, overwriteExisting, logCallback);
+        ImportItemResult result =
+            importOne(format, libraryName, sourcePath, overwriteExisting, logCallback, preferredCellName);
         results.push_back(result);
 
         if (logCallback) {
@@ -157,7 +204,8 @@ CoreImportService::ImportItemResult CoreImportService::importOne(Format format,
                                                                  const QString &libraryName,
                                                                  const QString &sourcePath,
                                                                  bool overwriteExisting,
-                                                                 const LogCallback &logCallback) const
+                                                                 const LogCallback &logCallback,
+                                                                 const QString &preferredCellName) const
 {
     ImportItemResult result;
     result.sourcePath = sourcePath;
@@ -203,11 +251,16 @@ CoreImportService::ImportItemResult CoreImportService::importOne(Format format,
             viewName = viewNameForXschemSource(sourcePath);
             break;
         case Format::Qucs:
-            viewName = QStringLiteral("schematic");
+            viewName = (sourceInfo.suffix().compare(QStringLiteral("sym"), Qt::CaseInsensitive) == 0)
+                ? QStringLiteral("symbol")
+                : QStringLiteral("schematic");
             break;
         case Format::Json:
             break;
         }
+    }
+    if (!preferredCellName.trimmed().isEmpty()) {
+        cellName = preferredCellName.trimmed();
     }
     if (cellName.isEmpty()) {
         result.message = QStringLiteral("Failed to determine cell name from '%1'.").arg(sourcePath);

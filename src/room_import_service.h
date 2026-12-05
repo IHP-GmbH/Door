@@ -19,6 +19,13 @@ public:
         Json,
     };
 
+    /*! Result of sniffing a native schematic/symbol file (not GDS/OAS/ROOM). */
+    enum class SchematicKind {
+        Qucs,
+        Xschem,
+        Unknown,
+    };
+
     struct ImportItemResult {
         QString sourcePath;
         QString destinationPath;
@@ -34,18 +41,23 @@ public:
     static QStringList sourceNameFilters(Format format);
     static QString converterBaseName(Format format);
 
+    /*! Path hints + file header sniff for .sch/.sym/.qsch (Unknown → ask Qucs vs Xschem). */
+    static SchematicKind detectSchematicKind(const QString &sourcePath);
+
     QVector<ImportItemResult> importFiles(Format format,
                                           const QString &libraryName,
                                           const QStringList &sourceFiles,
                                           bool overwriteExisting = false,
-                                          const LogCallback &logCallback = {}) const;
+                                          const LogCallback &logCallback = {},
+                                          const QString &preferredCellName = {}) const;
 
 private:
     ImportItemResult importOne(Format format,
                                  const QString &libraryName,
                                  const QString &sourcePath,
                                  bool overwriteExisting,
-                                 const LogCallback &logCallback = {}) const;
+                                 const LogCallback &logCallback = {},
+                                 const QString &preferredCellName = {}) const;
 
     bool runConverter(const QString &program,
                       const QStringList &arguments,
