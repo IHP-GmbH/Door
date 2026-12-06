@@ -76,6 +76,47 @@ ToolCommand splitToolCommand(const QString &tool)
     return out;
 }
 
+/*! Documents\KLayout\bin-release AVs (0xC0000005) on -rr; prefer Door room-stack. */
+QString roomStackKLayoutPath()
+{
+    const QString path = QDir::toNativeSeparators(
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+        + QStringLiteral("/Door/room-stack/klayout/klayout.exe"));
+    return QFileInfo::exists(path) ? path : QString();
+}
+
+bool isKnownCrashingKLayoutBinRelease(const QString &program)
+{
+    const QString norm = QDir::fromNativeSeparators(program).toLower();
+    return norm.contains(QLatin1String("/klayout/bin-release/klayout"))
+           || norm.endsWith(QLatin1String("/klayout/bin-release/klayout.exe"));
+}
+
+QString preferStableKLayoutTool(const QString &tool, QString *substitutedFrom = nullptr)
+{
+    const ToolCommand cmd = splitToolCommand(tool);
+    if(cmd.program.isEmpty() || !isKnownCrashingKLayoutBinRelease(cmd.program)) {
+        return tool;
+    }
+    const QString stable = roomStackKLayoutPath();
+    if(stable.isEmpty()) {
+        return tool;
+    }
+    if(substitutedFrom) {
+        *substitutedFrom = cmd.program;
+    }
+    QString rebuilt = QStringLiteral("\"%1\"").arg(stable);
+    for(const QString &arg : cmd.prefixArgs) {
+        rebuilt += QLatin1Char(' ');
+        if(arg.contains(QLatin1Char(' '))) {
+            rebuilt += QLatin1Char('"') + arg + QLatin1Char('"');
+        } else {
+            rebuilt += arg;
+        }
+    }
+    return rebuilt;
+}
+
 QString resolveToolProgram(const QString &tool)
 {
     const QString program = tool.trimmed();
@@ -561,7 +602,15 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
         return false;
     }
 
-    const ToolCommand toolCmd = splitToolCommand(tool);
+    QString substitutedFrom;
+    const QString effectiveTool = preferStableKLayoutTool(tool, &substitutedFrom);
+    if(!substitutedFrom.isEmpty()) {
+        emit info(QStringLiteral(
+            "KLayout Tool Manager path crashes on -rr (%1); using room-stack instead:\n%2")
+                      .arg(substitutedFrom, roomStackKLayoutPath()));
+    }
+
+    const ToolCommand toolCmd = splitToolCommand(effectiveTool);
     if(toolCmd.program.isEmpty()) {
         return false;
     }
@@ -600,17 +649,42 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
 
     m_serverPid = pid;
 
+    // Require the server script's alive file — process PID alone is not enough:
+    // some KLayout builds (e.g. Documents\KLayout\bin-release) start then AVs on -rr
+    // before the poller runs, and isServerRunning() would briefly look "up".
+    auto serverAlive = [this]() -> bool {
+        if(m_cmdFile.isEmpty()) {
+            return false;
+        }
+        const qint64 alivePid = readKLayoutAlivePid(klayoutAliveFilePath(m_cmdFile));
+        return alivePid > 0 && isProcessAlive(alivePid);
+    };
+
     const qint64 startupDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 8000;
     while(QDateTime::currentMSecsSinceEpoch() < startupDeadlineMs) {
-        if(isServerRunning()) {
+        if(serverAlive()) {
+            break;
+        }
+        if(m_serverPid > 0 && !isProcessAlive(m_serverPid)) {
             break;
         }
         QThread::msleep(100);
     }
 
-    if(!isServerRunning()) {
+    if(!serverAlive()) {
         m_serverPid = 0;
         QString details = QString("KLayout server exited immediately: %1").arg(cmdLine);
+#ifdef Q_OS_WIN
+        {
+            const QString roomStackHint =
+                QDir::toNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
+                                         + QStringLiteral("/Door/room-stack/klayout/klayout.exe"));
+            details += QStringLiteral(
+                "\nHint: set Layout in Tool Manager to Door room-stack (%1). "
+                "Documents\\KLayout\\bin-release crashes (0xC0000005) when launched with -rr.")
+                           .arg(roomStackHint);
+        }
+#endif
 #ifdef Q_OS_UNIX
         const QString ldPath = env.value(QStringLiteral("LD_LIBRARY_PATH"));
         const QString qtPlugins = env.value(QStringLiteral("QT_PLUGIN_PATH"));
@@ -628,6 +702,7 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
         return false;
     }
 
+    m_serverPid = readKLayoutAlivePid(klayoutAliveFilePath(m_cmdFile));
     emit info(QString("Starting KLayout server: %1").arg(cmdLine));
 
     return true;
@@ -889,11 +964,30 @@ def _poll():
         except Exception:
             pass
 
+# Always touch alive first so Door does not treat a crashing -rr launch as "up"
+# just because the OS process briefly existed.
+_touch_alive()
 if _mw is not None:
-    _touch_alive()
     _t = pya.QTimer(_mw)
     _t.timeout(_poll)
     _t.start(250)
+else:
+    # MainWindow not ready yet — retry briefly via Application timer.
+    _boot = pya.QTimer(_app) if _app is not None else None
+    if _boot is not None:
+        def _boot_tick():
+            global _mw, _t, _boot
+            _touch_alive()
+            _app2 = pya.Application.instance()
+            _mw = _app2.main_window() if _app2 is not None else None
+            if _mw is None:
+                return
+            _t = pya.QTimer(_mw)
+            _t.timeout(_poll)
+            _t.start(250)
+            _boot.stop()
+        _boot.timeout(_boot_tick)
+        _boot.start(100)
 )";
 
     out.flush();

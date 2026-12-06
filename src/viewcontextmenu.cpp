@@ -28,6 +28,7 @@
 #include "room/roomcellreader.h"
 #include "libman_test_mode.h"
 #include "room_import_service.h"
+#include "klayoutCellResolver.h"
 #ifndef LIBMAN_NO_ROOM
 #include "room_json_io.h"
 #endif
@@ -986,8 +987,8 @@ QString MainWindow::writeEmSetupModelTemplate(const QString &modelPath,
     // layout_room is the ROOM source for EMStudio's Layout File field (converted on Run).
     QString gdsStem = cellName.trimmed();
     QString layoutRoomLine;
+    const QDir modelDir = QFileInfo(modelPath).absoluteDir();
     if (!layoutPath.isEmpty()) {
-        const QDir modelDir = QFileInfo(modelPath).absoluteDir();
         QString rel = QDir::fromNativeSeparators(modelDir.relativeFilePath(layoutPath));
         if (rel.isEmpty()) {
             rel = QDir::fromNativeSeparators(QFileInfo(layoutPath).absoluteFilePath());
@@ -1013,7 +1014,88 @@ QString MainWindow::writeEmSetupModelTemplate(const QString &modelPath,
     gdsStem.replace(QStringLiteral("\""), QStringLiteral("\\\""));
     const QString gdsLiteral = QStringLiteral("\"./%1.gds\"").arg(gdsStem);
 
-    const QString cellEscaped = QString(cellName).replace(QStringLiteral("\""), QStringLiteral("\\\""));
+    // LibMan group name often differs from the GDS/ROOM top cell (e.g. cascode vs
+    // Cascode_DegInd_...). Prefer the richest matching top from the layout file.
+    QString emCell = cellName.trimmed();
+    if (!layoutPath.isEmpty()) {
+        LayoutHierarchySnapshot hierarchy;
+        if (loadLayoutHierarchySnapshot(layoutPath, hierarchy)) {
+            const QString resolved =
+                resolveKLayoutRootCell(hierarchy, cellName,
+                                       QFileInfo(layoutPath).completeBaseName());
+            if (!resolved.isEmpty())
+                emCell = resolved;
+        }
+    }
+    const QString cellEscaped = QString(emCell).replace(QStringLiteral("\""), QStringLiteral("\\\""));
+
+    // Seed stackup XML when a known SG13G2 example sits nearby — empty XML leaves
+    // every layer "(not mapped)" in EMStudio Substrate.
+    QString xmlLine = QStringLiteral("XML_filename = \"\"\n");
+    QString substrateLine;
+    {
+        const QStringList candidates{
+            QStringLiteral("SG13G2_200um_3D_passivation.xml"),
+            QStringLiteral("SG13G2_200um.xml"),
+        };
+        QString found;
+        QDir walk = modelDir;
+        for (int up = 0; up < 6 && found.isEmpty(); ++up) {
+            for (const QString &name : candidates) {
+                const QString cand = walk.filePath(name);
+                if (QFileInfo::exists(cand)) {
+                    found = cand;
+                    break;
+                }
+                const QFileInfoList hits =
+                    walk.entryInfoList(QStringList{name}, QDir::Files | QDir::NoSymLinks);
+                if (!hits.isEmpty()) {
+                    found = hits.first().absoluteFilePath();
+                    break;
+                }
+                // palace/*/SG13G2_*.xml and */*.emsetup/nominal/SG13G2_*.xml
+                const QFileInfoList nested = walk.entryInfoList(
+                    QStringList{QStringLiteral("*")}, QDir::Dirs | QDir::NoDotAndDotDot);
+                for (const QFileInfo &dirFi : nested) {
+                    const QString nestedPath = QDir(dirFi.absoluteFilePath()).filePath(name);
+                    if (QFileInfo::exists(nestedPath)) {
+                        found = nestedPath;
+                        break;
+                    }
+                    const QFileInfoList emHits = QDir(dirFi.absoluteFilePath())
+                        .entryInfoList(QStringList{QStringLiteral("*.emsetup")},
+                                       QDir::Dirs | QDir::NoDotAndDotDot);
+                    for (const QFileInfo &emFi : emHits) {
+                        const QString p =
+                            QDir(emFi.absoluteFilePath()).filePath(QStringLiteral("nominal/") + name);
+                        if (QFileInfo::exists(p)) {
+                            found = p;
+                            break;
+                        }
+                    }
+                    if (!found.isEmpty())
+                        break;
+                }
+                if (!found.isEmpty())
+                    break;
+            }
+            if (!walk.cdUp())
+                break;
+        }
+        if (!found.isEmpty()) {
+            const QString destName = QFileInfo(found).fileName();
+            const QString destPath = modelDir.filePath(destName);
+            if (QFileInfo(found).absoluteFilePath() != QFileInfo(destPath).absoluteFilePath()) {
+                QFile::remove(destPath);
+                QFile::copy(found, destPath);
+            }
+            if (QFileInfo::exists(destPath)) {
+                xmlLine = QStringLiteral("XML_filename = \"./%1\"\n").arg(destName);
+                substrateLine =
+                    QStringLiteral("settings['SubstrateFile'] = '%1'\n").arg(destName);
+            }
+        }
+    }
 
     const QString body = QStringLiteral(
         "# EMStudio model created by DOOR (emsetup)\n"
@@ -1025,7 +1107,7 @@ QString MainWindow::writeEmSetupModelTemplate(const QString &modelPath,
         "gds_filename = %2\n"
         "gds_cellname = \"%3\"\n"
         "cellname = \"%3\"\n"
-        "XML_filename = \"\"\n"
+        "%4"
         "\n"
         "settings = {}\n"
         "settings['unit'] = 1e-6\n"
@@ -1036,9 +1118,11 @@ QString MainWindow::writeEmSetupModelTemplate(const QString &modelPath,
         "settings['purpose'] = [0]\n"
         "settings['preprocess_gds'] = False\n"
         "settings['start_simulation'] = False\n"
+        "settings['cellname'] = \"%3\"\n"
+        "%5"
         "\n"
         "# Fill ports / stackup / solver settings in EMStudio, then Run.\n")
-                             .arg(layoutRoomLine, gdsLiteral, cellEscaped);
+                             .arg(layoutRoomLine, gdsLiteral, cellEscaped, xmlLine, substrateLine);
 
     f.write(body.toUtf8());
     f.close();

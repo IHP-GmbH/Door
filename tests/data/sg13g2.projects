@@ -30,6 +30,10 @@ define("module_0_foundations", "..\\..\\..\\IHP-AnalogAcademy\\modules\\module_0
 define("module_0_foundations", "..\\..\\..\\IHP-AnalogAcademy\\modules\\module_0_foundations\\inverter_tb\\inverter_tb.layout.room");
 define("module_0_foundations", "..\\..\\..\\IHP-AnalogAcademy\\modules\\module_0_foundations\\inverter_tb\\inverter_tb.schematic.room");
 define("module_2_50GHz_MPA", "..\\..\\..\\IHP-AnalogAcademy\\modules\\module_2_50GHz_MPA\\harmonic_balance\\harmonic_balance.schematic.room");
+define("volker_cascode", "..\\..\\..\\EMStudio\\examples\\palace\\volker_cascode\\cascode.gds");
+define("volker_cascode", "..\\..\\..\\EMStudio\\examples\\palace\\volker_cascode\\cascode.layout.room");
+define("volker_split_region", "..\\..\\..\\EMStudio\\examples\\palace\\volker_split_region\\two_inductors_split.gds");
+define("volker_split_region", "..\\..\\..\\EMStudio\\examples\\palace\\volker_split_region\\two_inductors_split.layout.room");
 define("wafer", "..\\..\\data\\bench-t623\\wafer.gds");
 define("wafer", "..\\..\\data\\bench-t623\\wafer.layout.room");
 define("wafer", "..\\..\\data\\bench-t623\\wafer.oas");
