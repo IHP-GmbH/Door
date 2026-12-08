@@ -47,22 +47,7 @@ StackUpdatesDialog::StackUpdatesDialog(Properties *properties, QWidget *parent)
     connect(&m_ghApi, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             &StackUpdatesDialog::onGhApiFinished);
 
-    m_ghExe = QStandardPaths::findExecutable(QStringLiteral("gh"));
-    if (m_ghExe.isEmpty()) {
-        // GUI apps often miss the user PATH that shells have.
-        const QStringList candidates = {
-            QDir(QString::fromLocal8Bit(qgetenv("LOCALAPPDATA")))
-                .filePath(QStringLiteral("GitHub CLI/gh.exe")),
-            QStringLiteral("C:/Program Files/GitHub CLI/gh.exe"),
-            QStringLiteral("C:/Program Files (x86)/GitHub CLI/gh.exe"),
-        };
-        for (const QString &c : candidates) {
-            if (QFileInfo::exists(c)) {
-                m_ghExe = c;
-                break;
-            }
-        }
-    }
+    m_ghExe = findGithubCli();
 
     buildRows();
     refreshUpdateAllEnabled();
@@ -484,7 +469,7 @@ void StackUpdatesDialog::ensureGithubToken()
         return;
     }
 
-    const QString gh = QStandardPaths::findExecutable(QStringLiteral("gh"));
+    const QString gh = findGithubCli();
     if (gh.isEmpty()) {
         m_tokenReady = true; // proceed unauthenticated (may 401 on private repos)
         return;
@@ -1467,6 +1452,150 @@ bool StackUpdatesDialog::waitProcessResponsive(QProcess &proc, int timeoutMs, QS
     return true;
 }
 
+QString StackUpdatesDialog::findGithubCli()
+{
+    const QString onPath = QStandardPaths::findExecutable(QStringLiteral("gh"));
+    if (!onPath.isEmpty()) {
+        return onPath;
+    }
+
+    // GUI apps (ThinLinc, desktop .desktop files) often miss the user PATH that shells have.
+    QStringList candidates;
+#ifdef Q_OS_WIN
+    candidates << QDir(QString::fromLocal8Bit(qgetenv("LOCALAPPDATA")))
+                      .filePath(QStringLiteral("GitHub CLI/gh.exe"))
+               << QStringLiteral("C:/Program Files/GitHub CLI/gh.exe")
+               << QStringLiteral("C:/Program Files (x86)/GitHub CLI/gh.exe");
+#else
+    const QString home = QDir::homePath();
+    candidates << home + QStringLiteral("/.local/share/room-stack/bin/gh")
+               << home + QStringLiteral("/.local/bin/gh")
+               << QStringLiteral("/usr/local/bin/gh")
+               << QStringLiteral("/usr/bin/gh");
+#endif
+    for (const QString &c : candidates) {
+        if (!c.isEmpty() && QFileInfo::exists(c) && QFileInfo(c).isExecutable()) {
+            return c;
+        }
+    }
+    return {};
+}
+
+bool StackUpdatesDialog::downloadGithubArtifactZip(const QString &repo, const QString &artifactId,
+                                                   const QString &zipPath, QString *errorOut,
+                                                   QProgressDialog *progress,
+                                                   const QString &progressLabel,
+                                                   qint64 expectedBytes)
+{
+    if (repo.isEmpty() || artifactId.isEmpty()) {
+        if (errorOut) {
+            *errorOut = tr("Missing artifact id.");
+        }
+        return false;
+    }
+    if (m_githubToken.isEmpty()) {
+        if (errorOut) {
+            *errorOut = tr("GitHub token required to download Actions artifacts "
+                           "(Settings → Tools → GitHub → GH_TOKEN).");
+        }
+        return false;
+    }
+    if (!QSslSocket::supportsSsl()) {
+        if (errorOut) {
+            *errorOut = tr("No TLS support — cannot download without gh/OpenSSL.");
+        }
+        return false;
+    }
+
+    QFile out(zipPath);
+    if (!out.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
+        if (errorOut) {
+            *errorOut = tr("Cannot write %1").arg(zipPath);
+        }
+        return false;
+    }
+
+    const QUrl url(QStringLiteral("https://api.github.com/repos/%1/actions/artifacts/%2/zip")
+                       .arg(repo, artifactId));
+    QNetworkRequest req(url);
+    req.setRawHeader("Accept", "application/vnd.github+json");
+    req.setRawHeader("User-Agent", "Door-StackUpdates/1.0");
+    req.setRawHeader("Authorization", QByteArray("Bearer ") + m_githubToken.toUtf8());
+    // Follow redirect to the signed artifact URL.
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                     QNetworkRequest::NoLessSafeRedirectPolicy);
+
+    QNetworkAccessManager nam;
+    QNetworkReply *reply = nam.get(req);
+    QEventLoop loop;
+    QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+    QObject::connect(reply, &QNetworkReply::readyRead, &out, [&]() {
+        out.write(reply->readAll());
+    });
+    if (progress) {
+        if (!progressLabel.isEmpty()) {
+            progress->setLabelText(progressLabel);
+        }
+        progress->setRange(0, expectedBytes > 0 ? 1000 : 0);
+        QObject::connect(reply, &QNetworkReply::downloadProgress, progress,
+                         [progress, expectedBytes](qint64 received, qint64 total) {
+                             const qint64 denom = total > 0 ? total : expectedBytes;
+                             if (denom > 0) {
+                                 progress->setMaximum(1000);
+                                 progress->setValue(int(qMin(qint64(1000), (received * 1000) / denom)));
+                             }
+                             QCoreApplication::processEvents();
+                         });
+        QObject::connect(progress, &QProgressDialog::canceled, reply, &QNetworkReply::abort);
+    }
+
+    QTimer watchdog;
+    watchdog.setSingleShot(true);
+    QObject::connect(&watchdog, &QTimer::timeout, &loop, &QEventLoop::quit);
+    watchdog.start(30 * 60 * 1000);
+    loop.exec();
+    watchdog.stop();
+
+    if (progress && progress->wasCanceled()) {
+        reply->deleteLater();
+        out.close();
+        QFile::remove(zipPath);
+        if (errorOut) {
+            *errorOut = tr("Cancelled.");
+        }
+        return false;
+    }
+
+    out.write(reply->readAll());
+    out.close();
+    const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const QNetworkReply::NetworkError netErr = reply->error();
+    const QString errStr = reply->errorString();
+    reply->deleteLater();
+
+    if (netErr != QNetworkReply::NoError || status >= 400) {
+        QFile::remove(zipPath);
+        if (errorOut) {
+            if (status == 401 || status == 403) {
+                *errorOut = tr("GitHub refused artifact download (HTTP %1). "
+                               "Token needs actions:read (fine-grained) or classic public_repo.")
+                                .arg(status > 0 ? status : 0);
+            } else {
+                *errorOut = tr("Artifact download failed: %1").arg(errStr);
+            }
+        }
+        return false;
+    }
+    if (QFileInfo(zipPath).size() < 64) {
+        QFile::remove(zipPath);
+        if (errorOut) {
+            *errorOut = tr("Downloaded artifact is empty or missing.");
+        }
+        return false;
+    }
+    return true;
+}
+
 bool StackUpdatesDialog::runGhCapture(const QStringList &args, const QString &stdoutFile,
                                       QString *errorOut, QProgressDialog *progress,
                                       const QString &progressLabel, qint64 expectedBytes)
@@ -1724,13 +1853,6 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
         }
         return false;
     }
-    if (m_ghExe.isEmpty()) {
-        if (errorOut) {
-            *errorOut = tr("GitHub CLI (gh) is required to download Actions artifacts.");
-        }
-        return false;
-    }
-
     QTemporaryDir tmp;
     if (!tmp.isValid()) {
         if (errorOut) {
@@ -1756,14 +1878,34 @@ bool StackUpdatesDialog::installToolUpdate(int index, QProgressDialog *progress,
     const QString endpoint =
         QStringLiteral("repos/%1/actions/artifacts/%2/zip").arg(row.repo, row.latestArtifactId);
     QString ghErr;
-    if (!runGhCapture({QStringLiteral("api"), QStringLiteral("-H"),
-                       QStringLiteral("Accept: application/vnd.github+json"), endpoint},
-                      zipPath, &ghErr, progress,
-                      tr("Downloading %1…").arg(row.displayName), row.latestSizeBytes)) {
-        if (errorOut) {
-            *errorOut = ghErr;
+    bool gotZip = false;
+    if (!m_ghExe.isEmpty()) {
+        gotZip = runGhCapture({QStringLiteral("api"), QStringLiteral("-H"),
+                               QStringLiteral("Accept: application/vnd.github+json"), endpoint},
+                              zipPath, &ghErr, progress,
+                              tr("Downloading %1…").arg(row.displayName), row.latestSizeBytes);
+    }
+    if (!gotZip) {
+        // ThinLinc/RH GUI often has Settings GH_TOKEN but no gh on PATH — download via HTTPS.
+        QString httpErr;
+        if (!downloadGithubArtifactZip(row.repo, row.latestArtifactId, zipPath, &httpErr, progress,
+                                       tr("Downloading %1…").arg(row.displayName),
+                                       row.latestSizeBytes)) {
+            if (errorOut) {
+                if (!ghErr.isEmpty() && !httpErr.isEmpty()) {
+                    *errorOut = ghErr + QLatin1Char('\n') + httpErr;
+                } else if (!httpErr.isEmpty()) {
+                    *errorOut = httpErr;
+                } else if (!ghErr.isEmpty()) {
+                    *errorOut = ghErr;
+                } else {
+                    *errorOut = tr("GitHub CLI (gh) not found and token download failed. "
+                                   "Install gh or set Settings → Tools → GitHub → GH_TOKEN "
+                                   "with actions:read.");
+                }
+            }
+            return false;
         }
-        return false;
     }
 
     const QFileInfo zipInfo(zipPath);

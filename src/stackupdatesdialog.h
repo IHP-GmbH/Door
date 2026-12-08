@@ -84,9 +84,16 @@ private:
     QString     toolPayloadDir(const QString &toolId) const;
     QString     expectedBinaryName(const QString &toolId) const;
     QString     findToolBinary(const QString &toolId, const QString &rootDir) const;
+    static QString findGithubCli();
     bool        runGhCapture(const QStringList &args, const QString &stdoutFile, QString *errorOut,
                              QProgressDialog *progress = nullptr, const QString &progressLabel = QString(),
                              qint64 expectedBytes = 0);
+    /*! Download Actions artifact zip via HTTPS + GH_TOKEN when gh is unavailable (ThinLinc/RH). */
+    bool        downloadGithubArtifactZip(const QString &repo, const QString &artifactId,
+                                          const QString &zipPath, QString *errorOut,
+                                          QProgressDialog *progress = nullptr,
+                                          const QString &progressLabel = QString(),
+                                          qint64 expectedBytes = 0);
     bool        waitProcessResponsive(QProcess &proc, int timeoutMs, QString *errorOut,
                                       QProgressDialog *progress = nullptr,
                                       const QString &progressLabel = QString(),

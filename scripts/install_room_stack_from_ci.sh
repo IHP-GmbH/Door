@@ -1255,8 +1255,13 @@ download_artifact() {
 
   info "Fetching artifact '$artifact' from $repo"
   meta="$stage/meta.env"
-  resolve_latest_artifact_meta "$repo" "$artifact" "$meta" \
-    || die "cannot list artifacts on $repo (need PAT with actions:read)"
+  if ! resolve_latest_artifact_meta "$repo" "$artifact" "$meta"; then
+    die "cannot list artifacts on $repo (need PAT with actions:read).
+  Fine-grained: Repository access to $repo + Permissions → Actions: Read.
+  Classic: public_repo (public) or repo (private).
+  Export:  export GH_TOKEN=ghp_…   then re-run, or:  $0 --forget-token
+  Probe:   GH_TOKEN=\"\$GH_TOKEN\" gh api repos/$repo/actions/artifacts?name=$artifact\&per_page=1"
+  fi
   # shellcheck disable=SC1090
   source "$meta"
   [[ -n "${ART_ID:-}" ]] || die "no non-expired artifact '$artifact' on $repo"
