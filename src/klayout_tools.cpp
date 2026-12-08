@@ -119,6 +119,38 @@ QString preferStableKLayoutTool(const QString &tool, QString *substitutedFrom = 
     return rebuilt;
 }
 
+/*!
+ * \brief Prefer klayout-run.sh beside a raw klayout ELF.
+ *
+ * Room-stack installers put LD_LIBRARY_PATH / PYTHONPATH (pymod) in klayout-run.sh.
+ * Tool Manager often points at the naked ELF; -rr then fails on RH8/ThinLinc
+ * ("exited immediately" / "Can't run macro (no interpreter)").
+ */
+QString preferKLayoutRunWrapper(const QString &program)
+{
+#ifdef Q_OS_UNIX
+    const QFileInfo fi(program);
+    if(!fi.exists()) {
+        return program;
+    }
+    const QString name = fi.fileName();
+    if(name.contains(QStringLiteral("klayout-run"), Qt::CaseInsensitive)) {
+        return program;
+    }
+    if(name != QStringLiteral("klayout") && !name.startsWith(QStringLiteral("klayout."))) {
+        return program;
+    }
+    const QString runSh = fi.absolutePath() + QStringLiteral("/klayout-run.sh");
+    const QFileInfo runFi(runSh);
+    if(runFi.exists() && runFi.isExecutable()) {
+        return runFi.absoluteFilePath();
+    }
+#else
+    Q_UNUSED(program);
+#endif
+    return program;
+}
+
 QString resolveToolProgram(const QString &tool)
 {
     const QString program = tool.trimmed();
@@ -319,6 +351,10 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         "DESKTOP_SESSION",
         "XDG_SESSION_TYPE",
         "XDG_CURRENT_DESKTOP",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_HOME",
+        "QT_QPA_PLATFORM",
+        "PYTHONPATH",
 #ifdef Q_OS_WIN
         // SystemDrive / ComSpec / PATHEXT are required for KLayout's embedded Python (-rr).
         // Without them the GUI process can stay up while the server script never runs, and Door
@@ -358,12 +394,28 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         const QString toolDir = resolveKLayoutBundleDir(toolProgram);
         const QStringList libDirs = discoverKLayoutLibraryDirs(toolDir);
         if(!libDirs.isEmpty()) {
-            env.insert(QStringLiteral("LD_LIBRARY_PATH"), libDirs.join(QLatin1Char(':')));
+            QString ldPath = libDirs.join(QLatin1Char(':'));
+            const QString parentLd = parent.value(QStringLiteral("LD_LIBRARY_PATH"));
+            if(!parentLd.isEmpty()) {
+                ldPath += QLatin1Char(':') + parentLd;
+            }
+            env.insert(QStringLiteral("LD_LIBRARY_PATH"), ldPath);
         }
 
         const QStringList pluginDirs = discoverQtPluginDirs(toolDir);
         if(!pluginDirs.isEmpty()) {
             env.insert(QStringLiteral("QT_PLUGIN_PATH"), pluginDirs.join(QLatin1Char(':')));
+        }
+
+        // Door -rr macros need `import pya`; CI bundles ship pymod next to the binary.
+        const QString pymod = toolDir + QStringLiteral("/pymod");
+        if(QDir(pymod).exists()) {
+            QString pythonPath = pymod;
+            const QString parentPy = parent.value(QStringLiteral("PYTHONPATH"));
+            if(!parentPy.isEmpty()) {
+                pythonPath += QLatin1Char(':') + parentPy;
+            }
+            env.insert(QStringLiteral("PYTHONPATH"), pythonPath);
         }
     }
 #elif defined(Q_OS_WIN)
@@ -623,7 +675,7 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
         return false;
     }
 
-    const QString program = resolveToolProgram(toolCmd.program);
+    const QString program = preferKLayoutRunWrapper(resolveToolProgram(toolCmd.program));
     const QFileInfo programFi(program);
     if(!programFi.exists()) {
         emit error(QString("KLayout executable not found: %1").arg(toolCmd.program));
@@ -707,11 +759,26 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
 #ifdef Q_OS_UNIX
         const QString ldPath = env.value(QStringLiteral("LD_LIBRARY_PATH"));
         const QString qtPlugins = env.value(QStringLiteral("QT_PLUGIN_PATH"));
+        const QString pythonPath = env.value(QStringLiteral("PYTHONPATH"));
         if(!ldPath.isEmpty()) {
             details += QString("\nLD_LIBRARY_PATH=%1").arg(ldPath);
         }
         if(!qtPlugins.isEmpty()) {
             details += QString("\nQT_PLUGIN_PATH=%1").arg(qtPlugins);
+        }
+        if(!pythonPath.isEmpty()) {
+            details += QString("\nPYTHONPATH=%1").arg(pythonPath);
+        }
+        const QString bundleDir = resolveKLayoutBundleDir(program);
+        if(!bundleDir.isEmpty() && !QDir(bundleDir + QStringLiteral("/pymod")).exists()) {
+            details += QStringLiteral(
+                "\nHint: this KLayout bundle has no pymod/ (Python/pya). "
+                "Reinstall KLayout via install_room_stack_from_ci.sh --tools klayout "
+                "(need a post-668aba96 rocky8/ubuntu24 CI build).");
+        } else if(!programFi.fileName().contains(QStringLiteral("klayout-run"))) {
+            details += QStringLiteral(
+                "\nHint: prefer klayout-run.sh in Tool Manager Layout path "
+                "(sets PYTHONPATH/pymod for Door -rr macros).");
         }
         details += QString(
             "\nIf Qt reports xcb plugin errors, ensure system libs such as "
@@ -1047,7 +1114,7 @@ QString resolveToolExecutable(const QString &tool)
         }
     }
 
-    return program;
+    return preferKLayoutRunWrapper(program);
 }
 
 } // namespace
