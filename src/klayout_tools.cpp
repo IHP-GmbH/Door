@@ -354,7 +354,9 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         "XDG_DATA_DIRS",
         "XDG_CONFIG_HOME",
         "QT_QPA_PLATFORM",
-        "PYTHONPATH",
+        // Do NOT passthrough PYTHONPATH / LD_LIBRARY_PATH: Door's own run wrapper puts
+        // door/dist-bundle Qt (+ python) on those paths; inheriting them makes KLayout load
+        // Door's libQt5Core and die with Qt_5.15*_PRIVATE_API mismatches vs /usr/lib64.
 #ifdef Q_OS_WIN
         // SystemDrive / ComSpec / PATHEXT are required for KLayout's embedded Python (-rr).
         // Without them the GUI process can stay up while the server script never runs, and Door
@@ -392,14 +394,10 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
     if(toolFi.exists()) {
         // Follow …/bin/klayout wrappers into the real dist-bundle/ for libs + plugins.
         const QString toolDir = resolveKLayoutBundleDir(toolProgram);
+        // KLayout-only search path — never append Door's LD_LIBRARY_PATH (foreign Qt).
         const QStringList libDirs = discoverKLayoutLibraryDirs(toolDir);
         if(!libDirs.isEmpty()) {
-            QString ldPath = libDirs.join(QLatin1Char(':'));
-            const QString parentLd = parent.value(QStringLiteral("LD_LIBRARY_PATH"));
-            if(!parentLd.isEmpty()) {
-                ldPath += QLatin1Char(':') + parentLd;
-            }
-            env.insert(QStringLiteral("LD_LIBRARY_PATH"), ldPath);
+            env.insert(QStringLiteral("LD_LIBRARY_PATH"), libDirs.join(QLatin1Char(':')));
         }
 
         const QStringList pluginDirs = discoverQtPluginDirs(toolDir);
@@ -408,14 +406,10 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         }
 
         // Door -rr macros need `import pya`; CI bundles ship pymod next to the binary.
+        // Keep PYTHONPATH = pymod only (Door's python package is not for KLayout's interpreter).
         const QString pymod = toolDir + QStringLiteral("/pymod");
         if(QDir(pymod).exists()) {
-            QString pythonPath = pymod;
-            const QString parentPy = parent.value(QStringLiteral("PYTHONPATH"));
-            if(!parentPy.isEmpty()) {
-                pythonPath += QLatin1Char(':') + parentPy;
-            }
-            env.insert(QStringLiteral("PYTHONPATH"), pythonPath);
+            env.insert(QStringLiteral("PYTHONPATH"), pymod);
         }
     }
 #elif defined(Q_OS_WIN)
