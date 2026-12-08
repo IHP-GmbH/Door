@@ -88,7 +88,9 @@ QString roomStackKLayoutPath()
 bool isKnownCrashingKLayoutBinRelease(const QString &program)
 {
     const QString norm = QDir::fromNativeSeparators(program).toLower();
+    // Local developer trees (Documents\KLayout\… and KLayout-roomdb\klayout-src\…) AV on -rr.
     return norm.contains(QLatin1String("/klayout/bin-release/klayout"))
+           || norm.contains(QLatin1String("/klayout-src/bin-release/klayout"))
            || norm.endsWith(QLatin1String("/klayout/bin-release/klayout.exe"));
 }
 
@@ -318,9 +320,15 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         "XDG_SESSION_TYPE",
         "XDG_CURRENT_DESKTOP",
 #ifdef Q_OS_WIN
+        // SystemDrive / ComSpec / PATHEXT are required for KLayout's embedded Python (-rr).
+        // Without them the GUI process can stay up while the server script never runs, and Door
+        // then reports "exited immediately" after the alive-file timeout.
         "SystemRoot",
+        "SystemDrive",
         "WINDIR",
         "USERPROFILE",
+        "USERNAME",
+        "USERDOMAIN",
         "HOMEDRIVE",
         "HOMEPATH",
         "APPDATA",
@@ -328,6 +336,10 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         "ProgramFiles",
         "ProgramFiles(x86)",
         "CommonProgramFiles",
+        "ComSpec",
+        "PATHEXT",
+        "PROCESSOR_ARCHITECTURE",
+        "NUMBER_OF_PROCESSORS",
 #endif
         nullptr
     };
@@ -376,13 +388,9 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
     }
 #endif
 
-    if(!projectFile.isEmpty()) {
-        const QFileInfo projFi(projectFile);
-        if(projFi.exists() && projFi.isFile()) {
-            env.insert(QStringLiteral("KLAYOUT_LIB"),
-                       QDir::toNativeSeparators(projFi.absoluteFilePath()));
-        }
-    }
+    // KLAYOUT_LIB must be a library search directory, not a Door .projects file. Pointing it at
+    // the project path makes KLayout try to parse Door syntax (pdk(...)) and can break -rr startup.
+    Q_UNUSED(projectFile);
 
     return env;
 }
@@ -660,7 +668,7 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
         return alivePid > 0 && isProcessAlive(alivePid);
     };
 
-    const qint64 startupDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 8000;
+    const qint64 startupDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 12000;
     while(QDateTime::currentMSecsSinceEpoch() < startupDeadlineMs) {
         if(serverAlive()) {
             break;
@@ -672,17 +680,28 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
     }
 
     if(!serverAlive()) {
+        const bool processStillUp = m_serverPid > 0 && isProcessAlive(m_serverPid);
         m_serverPid = 0;
-        QString details = QString("KLayout server exited immediately: %1").arg(cmdLine);
+        QString details = processStillUp
+            ? QStringLiteral("KLayout started but the Door server script did not become ready: %1").arg(cmdLine)
+            : QStringLiteral("KLayout server exited immediately: %1").arg(cmdLine);
 #ifdef Q_OS_WIN
         {
             const QString roomStackHint =
                 QDir::toNativeSeparators(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)
                                          + QStringLiteral("/Door/room-stack/klayout/klayout.exe"));
-            details += QStringLiteral(
-                "\nHint: set Layout in Tool Manager to Door room-stack (%1). "
-                "Documents\\KLayout\\bin-release crashes (0xC0000005) when launched with -rr.")
-                           .arg(roomStackHint);
+            const QString used = QDir::fromNativeSeparators(program).toLower();
+            const QString stack = QDir::fromNativeSeparators(roomStackHint).toLower();
+            if(!stack.isEmpty() && used == stack) {
+                details += QStringLiteral(
+                    "\nHint: Layout already uses Door room-stack. Update KLayout via Check for updates, "
+                    "or confirm %1 runs with -rr.").arg(roomStackHint);
+            } else {
+                details += QStringLiteral(
+                    "\nHint: set Layout in Tool Manager to Door room-stack (%1). "
+                    "Documents\\KLayout\\bin-release crashes (0xC0000005) when launched with -rr.")
+                               .arg(roomStackHint);
+            }
         }
 #endif
 #ifdef Q_OS_UNIX
@@ -698,6 +717,9 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
             "\nIf Qt reports xcb plugin errors, ensure system libs such as "
             "libxcb-xinerama0 and libxkbcommon-x11 are installed.");
 #endif
+        if(processStillUp) {
+            details += QStringLiteral("\nA KLayout window may still be open; close it and try again.");
+        }
         emit error(details);
         return false;
     }
@@ -972,7 +994,7 @@ if _mw is not None:
     _t.timeout(_poll)
     _t.start(250)
 else:
-    # MainWindow not ready yet — retry briefly via Application timer.
+    # MainWindow not ready yet: retry briefly via Application timer.
     _boot = pya.QTimer(_app) if _app is not None else None
     if _boot is not None:
         def _boot_tick():
