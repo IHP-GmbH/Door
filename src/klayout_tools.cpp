@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
@@ -714,23 +715,54 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
         return alivePid > 0 && isProcessAlive(alivePid);
     };
 
-    const qint64 startupDeadlineMs = QDateTime::currentMSecsSinceEpoch() + 12000;
-    while(QDateTime::currentMSecsSinceEpoch() < startupDeadlineMs) {
+    // ThinLinc / RH8 / cold Qt can take well over 12s before -rr touches .alive.
+    // Giving up early leaves an empty KLayout window; the next open then "magically" works.
+    constexpr int kQuickFailMs = 2500;
+    constexpr int kReadyTimeoutMs = 60000;
+    const qint64 startedMs = QDateTime::currentMSecsSinceEpoch();
+    const qint64 deadlineMs = startedMs + kReadyTimeoutMs;
+    bool waitedNotice = false;
+    while(QDateTime::currentMSecsSinceEpoch() < deadlineMs) {
         if(serverAlive()) {
             break;
         }
-        if(m_serverPid > 0 && !isProcessAlive(m_serverPid)) {
+
+        const qint64 elapsedMs = QDateTime::currentMSecsSinceEpoch() - startedMs;
+        const bool launcherAlive = m_serverPid > 0 && isProcessAlive(m_serverPid);
+        // startDetached PID may be a short-lived wrapper (no exec); do not treat that as
+        // "KLayout died" until .alive had a chance to appear.
+        if(!launcherAlive && elapsedMs >= kQuickFailMs
+           && !QFileInfo::exists(klayoutAliveFilePath(m_cmdFile))) {
             break;
         }
+        if(!waitedNotice && elapsedMs >= 12000) {
+            waitedNotice = true;
+            emit info(QStringLiteral(
+                "Waiting for KLayout server (slow start under remote/ThinLinc is normal)…"));
+        }
+
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
         QThread::msleep(100);
+    }
+
+    if(!serverAlive()) {
+        const bool processStillUp = m_serverPid > 0 && isProcessAlive(m_serverPid);
+        // Late .alive after timeout: still adopt the server instead of spawning a second window.
+        if(processStillUp || QFileInfo::exists(klayoutAliveFilePath(m_cmdFile))) {
+            for(int i = 0; i < 30 && !serverAlive(); ++i) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+                QThread::msleep(100);
+            }
+        }
     }
 
     if(!serverAlive()) {
         const bool processStillUp = m_serverPid > 0 && isProcessAlive(m_serverPid);
         m_serverPid = 0;
         QString details = processStillUp
-            ? QStringLiteral("KLayout started but the Door server script did not become ready: %1").arg(cmdLine)
-            : QStringLiteral("KLayout server exited immediately: %1").arg(cmdLine);
+            ? QStringLiteral("KLayout started but the Door server script did not become ready "
+                             "within 60s: %1").arg(cmdLine)
+            : QStringLiteral("KLayout server exited before becoming ready: %1").arg(cmdLine);
 #ifdef Q_OS_WIN
         {
             const QString roomStackHint =
@@ -779,7 +811,9 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
             "libxcb-xinerama0 and libxkbcommon-x11 are installed.");
 #endif
         if(processStillUp) {
-            details += QStringLiteral("\nA KLayout window may still be open; close it and try again.");
+            details += QStringLiteral(
+                "\nA KLayout window may still be open (startup raced the timeout). "
+                "Close it and open the layout again.");
         }
         emit error(details);
         return false;
@@ -1135,6 +1169,13 @@ void KLayoutTools::openLayoutFile(const QString &tool,
     }
 
     if(ensureServerRunning(tool, projectFile)) {
+        sendOpenRequest(absPath, cellName);
+        return;
+    }
+
+    // ensureServerRunning already waited; if the server came up a moment later, attach
+    // instead of launching a second empty KLayout via -r.
+    if(isServerRunning()) {
         sendOpenRequest(absPath, cellName);
         return;
     }
