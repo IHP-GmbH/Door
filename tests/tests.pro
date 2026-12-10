@@ -128,6 +128,16 @@ SOURCES += \
     tst_toolmanager.cpp \
     tst_coverage_expansion.cpp \
     tst_coverage_80.cpp \
+    tst_stackupdates.cpp \
+    tst_door_pdk.cpp \
+    tst_projectfile_helpers.cpp \
+    tst_snapshot_helpers_extra.cpp \
+    tst_assistant_smoke.cpp \
+    tst_python_console.cpp \
+    tst_roomapi_help.cpp \
+    tst_project_editor_dialogs.cpp \
+    tst_core_import_export.cpp \
+    tst_keybindings_dialog.cpp \
     tst_room_path_utils.cpp \
     tst_room_file_lock.cpp
 
@@ -198,6 +208,16 @@ HEADERS += \
     tst_toolmanager.h \
     tst_coverage_expansion.h \
     tst_coverage_80.h \
+    tst_stackupdates.h \
+    tst_door_pdk.h \
+    tst_projectfile_helpers.h \
+    tst_snapshot_helpers_extra.h \
+    tst_assistant_smoke.h \
+    tst_python_console.h \
+    tst_roomapi_help.h \
+    tst_project_editor_dialogs.h \
+    tst_core_import_export.h \
+    tst_keybindings_dialog.h \
     tst_room_path_utils.h \
     tst_room_file_lock.h \
     test_paths.h

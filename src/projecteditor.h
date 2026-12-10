@@ -21,7 +21,6 @@ class ProjectEditor;
 class ProjectEditor : public QWidget
 {
     Q_OBJECT
-
 public:
     explicit ProjectEditor(MainWindow *parent);
     ~ProjectEditor() override;

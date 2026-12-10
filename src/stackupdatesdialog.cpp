@@ -500,6 +500,11 @@ void StackUpdatesDialog::onGhTokenFinished(int exitCode, QProcess::ExitStatus st
 
 void StackUpdatesDialog::startProbes()
 {
+#ifdef LIBMAN_TESTING
+    if (m_testingSilenceAsync) {
+        return;
+    }
+#endif
     clearProbe();
     for (int i = 0; i < m_rows.size(); ++i) {
         if (m_rows[i].path.isEmpty()) {
@@ -588,6 +593,11 @@ void StackUpdatesDialog::onProbeFinished(int exitCode, QProcess::ExitStatus stat
 
 void StackUpdatesDialog::startLatestChecks()
 {
+#ifdef LIBMAN_TESTING
+    if (m_testingSilenceAsync) {
+        return;
+    }
+#endif
     m_latestIndex = -1;
     for (int i = 0; i < m_rows.size(); ++i) {
         m_rows[i].latestPending = true;

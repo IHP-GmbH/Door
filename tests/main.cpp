@@ -25,6 +25,16 @@
 #include "tst_mainwindow_categories.h"
 #include "tst_coverage_expansion.h"
 #include "tst_coverage_80.h"
+#include "tst_stackupdates.h"
+#include "tst_door_pdk.h"
+#include "tst_projectfile_helpers.h"
+#include "tst_snapshot_helpers_extra.h"
+#include "tst_assistant_smoke.h"
+#include "tst_python_console.h"
+#include "tst_roomapi_help.h"
+#include "tst_project_editor_dialogs.h"
+#include "tst_core_import_export.h"
+#include "tst_keybindings_dialog.h"
 #include "tst_room_path_utils.h"
 #include "tst_room_file_lock.h"
 
@@ -149,6 +159,16 @@ int main(int argc, char **argv)
         ADD_TEST(Coverage80MainWindowDeepTest),
         ADD_TEST(Coverage80LStreamReaderTest),
         ADD_TEST(Coverage80GdsExtraTest),
+        ADD_TEST(StackUpdatesTest),
+        ADD_TEST(DoorPdkTest),
+        ADD_TEST(ProjectFileHelpersTest),
+        ADD_TEST(SnapshotHelpersExtraTest),
+        ADD_TEST(AssistantSmokeTest),
+        ADD_TEST(PythonConsoleTest),
+        ADD_TEST(RoomApiHelpTest),
+        ADD_TEST(ProjectEditorDialogsTest),
+        ADD_TEST(CoreImportExportTest),
+        ADD_TEST(KeyBindingsDialogTest),
         ADD_TEST(CorePathUtilsTest),
         ADD_TEST(CoreFileLockTest)
     };

@@ -630,6 +630,9 @@ void MainWindow::loadSettings()
  **********************************************************************************************************************/
 void MainWindow::warmWslForXschemIfNeeded()
 {
+#ifdef LIBMAN_TESTING
+    return; // never spawn WSL from QtTest (offscreen / pure-virtual teardown races)
+#endif
 #ifdef Q_OS_WIN
     auto looksLikeXschemWsl = [](const QString &path) -> QString {
         const QString trimmed = path.trimmed();

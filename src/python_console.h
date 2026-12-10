@@ -20,6 +20,9 @@
 class PythonConsole : public QObject
 {
     Q_OBJECT
+#ifdef LIBMAN_TESTING
+    friend class PythonConsoleTest;
+#endif
 
 public:
     explicit PythonConsole(QObject *parent = nullptr);

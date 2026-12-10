@@ -20,6 +20,9 @@ class StackUpdatesDialog;
 class StackUpdatesDialog : public QDialog
 {
     Q_OBJECT
+#ifdef LIBMAN_TESTING
+    friend class StackUpdatesTest;
+#endif
 
 public:
     explicit StackUpdatesDialog(Properties *properties, QWidget *parent = nullptr);
@@ -138,6 +141,10 @@ private:
     int                     m_latestIndex = -1;
     bool                    m_tokenReady = false;
     bool                    m_latestIsRoom = false;
+#ifdef LIBMAN_TESTING
+    /*! When true, skip startProbes / startLatestChecks (avoids QProcess + QMessageBox under QtTest). */
+    bool                    m_testingSilenceAsync = false;
+#endif
 };
 
 #endif // STACKUPDATESDIALOG_H

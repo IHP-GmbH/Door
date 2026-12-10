@@ -17,6 +17,9 @@ class QTimer;
 class DoorPdkDescriptorDialog : public QDialog
 {
     Q_OBJECT
+#ifdef LIBMAN_TESTING
+    friend class DoorPdkTest;
+#endif
 
 public:
     DoorPdkDescriptorDialog(const QString &pdkRoot,

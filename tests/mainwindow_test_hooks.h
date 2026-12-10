@@ -7,6 +7,7 @@
 #include <QListWidget>
 #include <QTextEdit>
 #include <QMap>
+#include <QPair>
 #include <QStringList>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
@@ -133,6 +134,117 @@ public:
     static QString messagesText(MainWindow *w)
     {
         return w->m_ui->textMessages->toPlainText();
+    }
+
+    static QString resolveProjectPath(MainWindow *w, const QString &projectsFile, const QString &rawPath)
+    {
+        return w->resolveProjectPath(projectsFile, rawPath);
+    }
+
+    static bool resolveCellViewFromPath(MainWindow *w, const QString &filePath,
+                                        QString *groupName, QString *viewName)
+    {
+        return w->resolveCellViewFromPath(filePath, groupName, viewName);
+    }
+
+    static void loadProjectFile(MainWindow *w, const QString &fileName)
+    {
+        w->loadProjectFile(fileName);
+    }
+
+    static void saveProjectFile(MainWindow *w, const QString &fileName)
+    {
+        w->saveProjectFile(fileName);
+    }
+
+    static bool saveProjectEntriesToFile(MainWindow *w, const QString &fileName,
+                                         const QList<QPair<QString, QString>> &entries,
+                                         bool keepMissingPaths = false)
+    {
+        return w->saveProjectEntriesToFile(fileName, entries, keepMissingPaths);
+    }
+
+    static QString toLibStringLiteral(MainWindow *w, const QString &value)
+    {
+        return w->toLibStringLiteral(value);
+    }
+
+    static QStringList discoverCellNamesFromDisk(MainWindow *w, const QString &libraryName)
+    {
+        return w->discoverCellNamesFromDisk(libraryName);
+    }
+
+    static QStringList discoverViewNamesFromDisk(MainWindow *w, const QString &libraryName,
+                                                 const QString &cellName)
+    {
+        return w->discoverViewNamesFromDisk(libraryName, cellName);
+    }
+
+    static bool hasWildcardDefineForLibrary(MainWindow *w, const QString &libraryName)
+    {
+        return w->hasWildcardDefineForLibrary(libraryName);
+    }
+
+    static QString techAttachPropertyKey(MainWindow *w, const QString &libraryName)
+    {
+        return w->techAttachPropertyKey(libraryName);
+    }
+
+    static void setTechLibraryAttach(MainWindow *w, const QString &libraryName,
+                                     const QString &techLibraryName)
+    {
+        w->setTechLibraryAttach(libraryName, techLibraryName);
+    }
+
+    static void addTechLibraryAttach(MainWindow *w, const QString &libraryName,
+                                     const QString &techLibraryName)
+    {
+        w->addTechLibraryAttach(libraryName, techLibraryName);
+    }
+
+    static void clearTechLibraryAttach(MainWindow *w, const QString &libraryName)
+    {
+        w->clearTechLibraryAttach(libraryName);
+    }
+
+    static QString getTechLibraryAttach(MainWindow *w, const QString &libraryName)
+    {
+        return w->getTechLibraryAttach(libraryName);
+    }
+
+    static QStringList getTechLibraryAttachList(MainWindow *w, const QString &libraryName)
+    {
+        return w->getTechLibraryAttachList(libraryName);
+    }
+
+    static QStringList getDesignLibrariesUsingTech(MainWindow *w, const QString &techLibraryName)
+    {
+        return w->getDesignLibrariesUsingTech(techLibraryName);
+    }
+
+    static bool isSchematicLikeView(MainWindow *w, const QString &viewName)
+    {
+        return w->isSchematicLikeView(viewName);
+    }
+
+    static bool createNewFile(MainWindow *w, const QString &fileName)
+    {
+        return w->createNewFile(fileName);
+    }
+
+    static void clearLibraryViewProperties(MainWindow *w)
+    {
+        w->clearLibraryViewProperties();
+    }
+
+    static void clearAllTechLibraryAttaches(MainWindow *w)
+    {
+        w->clearAllTechLibraryAttaches();
+    }
+
+    static void applyViewTreeIcon(MainWindow *w, QTreeWidgetItem *viewItem, const QString &viewName)
+    {
+        w->applyViewTreeIcon(viewItem, viewName);
     }
 };
 
