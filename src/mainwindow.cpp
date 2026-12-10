@@ -2793,6 +2793,7 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
                 return;
             }
 
+            info(tr("Starting layout tool: %1").arg(tool), false);
             if(!ensureKLayoutServerRunning(tool)) {
                 return;
             }
@@ -2801,6 +2802,7 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
             return;
         }
 
+        info(tr("Starting layout tool: %1").arg(tool), false);
         if(!ensureKLayoutServerRunning(tool)) {
             return;
         }

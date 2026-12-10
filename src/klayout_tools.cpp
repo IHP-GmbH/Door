@@ -704,6 +704,10 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
 
     m_serverPid = pid;
 
+    // Emit immediately so Messages shows progress on double-click — not only after .alive.
+    emit info(QStringLiteral("Starting KLayout server: %1").arg(cmdLine));
+    QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
+
     // Require the server script's alive file — process PID alone is not enough:
     // some KLayout builds (e.g. Documents\KLayout\bin-release) start then AVs on -rr
     // before the poller runs, and isServerRunning() would briefly look "up".
@@ -820,7 +824,7 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
     }
 
     m_serverPid = readKLayoutAlivePid(klayoutAliveFilePath(m_cmdFile));
-    emit info(QString("Starting KLayout server: %1").arg(cmdLine));
+    emit info(QStringLiteral("KLayout server ready (pid %1).").arg(m_serverPid));
 
     return true;
 }
