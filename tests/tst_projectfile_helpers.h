@@ -3,7 +3,11 @@
 
 #include <QObject>
 
-/*! QtTest coverage for project-file path/tech helpers and save/load. */
+/*!*********************************************************************************************************************
+ * \brief QtTest coverage for project-file path/tech helpers and save/load round-trips.
+ *
+ * Uses in-memory MainWindow only; under LIBMAN_TESTING closeEvent does not rewrite DOOR Tools.
+ **********************************************************************************************************************/
 class ProjectFileHelpersTest : public QObject
 {
     Q_OBJECT
@@ -12,6 +16,7 @@ private slots:
     void initTestCase();
     void pathAndTechHelpers();
     void saveAndLoadRoundTrip();
+    void resolveAndDiscoverBranches();
 };
 
 #endif // TST_PROJECTFILE_HELPERS_H

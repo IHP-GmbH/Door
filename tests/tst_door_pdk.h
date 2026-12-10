@@ -3,7 +3,9 @@
 
 #include <QObject>
 
-/*! QtTest coverage for door_pdk load/write and DoorPdkDescriptorDialog. */
+/*!*********************************************************************************************************************
+ * \brief QtTest coverage for door_pdk load/write and DoorPdkDescriptorDialog.
+ **********************************************************************************************************************/
 class DoorPdkTest : public QObject
 {
     Q_OBJECT

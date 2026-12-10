@@ -506,6 +506,9 @@ void AssistantChatPanel::loadInputHistory()
  **********************************************************************************************************************/
 void AssistantChatPanel::saveInputHistory() const
 {
+#ifdef LIBMAN_TESTING
+    return; // never rewrite DOOR Assistant/InputHistory from QtTest
+#endif
     QSettings settings(QStringLiteral("DOOR"));
     settings.setValue(QLatin1String(kInputHistorySettingsKey), m_inputHistory);
 }

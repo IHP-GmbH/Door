@@ -3,13 +3,19 @@
 
 #include <QObject>
 
-/*! Smoke coverage for AssistantAgent / AssistantChatPanel / MCP wiring. */
+/*!*********************************************************************************************************************
+ * \brief QtTest coverage for AssistantAgent / AssistantChatPanel / MCP wiring.
+ *
+ * Does not write DOOR QSettings (Assistant input history / Tools) under LIBMAN_TESTING.
+ **********************************************************************************************************************/
 class AssistantSmokeTest : public QObject
 {
     Q_OBJECT
 
 private slots:
     void panelAndAgentSmoke();
+    void agentHttpPayloadBranches();
+    void mcpHeuristicAndFormat();
 };
 
 #endif // TST_ASSISTANT_SMOKE_H

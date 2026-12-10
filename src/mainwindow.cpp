@@ -348,6 +348,15 @@ void MainWindow::initIcons()
  **********************************************************************************************************************/
 void MainWindow::closeEvent(QCloseEvent *event)
 {
+#ifdef LIBMAN_TESTING
+    // Never persist Appearance/Tools/Assistant from QtTest — keep the developer's Door settings.
+    if (m_pythonConsole) {
+        m_pythonConsole->stop();
+    }
+    event->accept();
+    QMainWindow::closeEvent(event);
+    return;
+#endif
     QSettings settings(getSettingsHeaderName());
     settings.setDefaultFormat(QSettings::NativeFormat);
 
@@ -583,12 +592,17 @@ void MainWindow::loadSettings()
             const QString discovered = discoverRoomPackageDir();
             if (!discovered.isEmpty()) {
                 roomPath = discovered;
+#ifndef LIBMAN_TESTING
                 settings.setValue(QStringLiteral("RoomPath"), roomPath);
+#endif
             }
         }
         m_properties->set(QStringLiteral("RoomPath"), roomPath);
+#ifndef LIBMAN_TESTING
         // Point EMStudio at Door's ROOMZ-aware room_to_gds (not stale Documents/Room/build).
+        // Skipped under QtTest so EMStudio Preferences are not rewritten by the test harness.
         syncEmStudioRoomConverterPreferences(roomPath);
+#endif
     }
 
     QString schematicSymbolFormat = QStringLiteral("ROOM");
@@ -3462,6 +3476,9 @@ void MainWindow::configureAssistantAgent()
 
 void MainWindow::persistAssistantSettings()
 {
+#ifdef LIBMAN_TESTING
+    return; // never write ASSISTANT_*/GH_TOKEN_* from QtTest
+#endif
     if (!m_properties) {
         return;
     }

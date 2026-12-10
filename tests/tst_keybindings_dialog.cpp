@@ -3,6 +3,9 @@
 #include "keybindingsdialog.h"
 #include <QtTest/QtTest>
 
+/*!*********************************************************************************************************************
+ * \brief KeyBindingsDialog show + restoreDefaults returns a non-empty binding map.
+ **********************************************************************************************************************/
 void KeyBindingsDialogTest::smoke()
 {
     const QMap<QString, QKeySequence> cur = KeyBindings::defaults();

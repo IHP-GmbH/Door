@@ -108,6 +108,9 @@ void ExportDialog::loadSettings()
 
 void ExportDialog::saveSettings() const
 {
+#ifdef LIBMAN_TESTING
+    return; // destructor also saves — do not rewrite DOOR/Export from QtTest
+#endif
     if (!m_mainWindow) {
         return;
     }

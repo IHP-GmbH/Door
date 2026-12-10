@@ -45,6 +45,9 @@ class QProcess;
 class AssistantAgent : public QObject
 {
     Q_OBJECT
+#ifdef LIBMAN_TESTING
+    friend class AssistantSmokeTest;
+#endif
 
 public:
     explicit AssistantAgent(QObject *parent = nullptr);

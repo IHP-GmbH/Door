@@ -63,6 +63,7 @@ add_executable(tst_libman_gui
     tst_project_editor_dialogs.h
     tst_core_import_export.h
     tst_keybindings_dialog.h
+    tst_coverage_fillers.h
 
     tst_dialogs.cpp
     tst_klayout_requests.cpp
@@ -89,6 +90,7 @@ add_executable(tst_libman_gui
     tst_project_editor_dialogs.cpp
     tst_core_import_export.cpp
     tst_keybindings_dialog.cpp
+    tst_coverage_fillers.cpp
 
     ${LIBMAN_ROOT}/src/mainwindow.cpp
     ${LIBMAN_ROOT}/src/python_console.cpp

@@ -35,6 +35,7 @@
 #include "tst_project_editor_dialogs.h"
 #include "tst_core_import_export.h"
 #include "tst_keybindings_dialog.h"
+#include "tst_coverage_fillers.h"
 #include "tst_room_path_utils.h"
 #include "tst_room_file_lock.h"
 
@@ -169,6 +170,7 @@ int main(int argc, char **argv)
         ADD_TEST(ProjectEditorDialogsTest),
         ADD_TEST(CoreImportExportTest),
         ADD_TEST(KeyBindingsDialogTest),
+        ADD_TEST(CoverageFillersTest),
         ADD_TEST(CorePathUtilsTest),
         ADD_TEST(CoreFileLockTest)
     };

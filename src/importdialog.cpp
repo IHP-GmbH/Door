@@ -112,6 +112,9 @@ void ImportDialog::loadSettings()
 
 void ImportDialog::saveSettings() const
 {
+#ifdef LIBMAN_TESTING
+    return; // destructor also saves — do not rewrite DOOR/Import from QtTest
+#endif
     if (!m_mainWindow) {
         return;
     }

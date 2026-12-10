@@ -2,6 +2,9 @@
 #include "python_console.h"
 #include <QtTest/QtTest>
 
+/*!*********************************************************************************************************************
+ * \brief PythonConsole discover helpers without starting an interpreter session.
+ **********************************************************************************************************************/
 void PythonConsoleTest::pathHelpers()
 {
     PythonConsole console;

@@ -138,6 +138,7 @@ SOURCES += \
     tst_project_editor_dialogs.cpp \
     tst_core_import_export.cpp \
     tst_keybindings_dialog.cpp \
+    tst_coverage_fillers.cpp \
     tst_room_path_utils.cpp \
     tst_room_file_lock.cpp
 
@@ -218,6 +219,7 @@ HEADERS += \
     tst_project_editor_dialogs.h \
     tst_core_import_export.h \
     tst_keybindings_dialog.h \
+    tst_coverage_fillers.h \
     tst_room_path_utils.h \
     tst_room_file_lock.h \
     test_paths.h

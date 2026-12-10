@@ -51,6 +51,9 @@ static bool writeZipViaPython(const QString &zipPath, const QString &innerName, 
 
 } // namespace
 
+/*!*********************************************************************************************************************
+ * \brief Disables async probe/latest network work so unit tests stay offline and never persist Tools.
+ **********************************************************************************************************************/
 void StackUpdatesTest::silenceAsync(StackUpdatesDialog &dlg)
 {
     dlg.m_testingSilenceAsync = true;
@@ -62,11 +65,17 @@ void StackUpdatesTest::silenceAsync(StackUpdatesDialog &dlg)
     dlg.m_tokenReady = true;
 }
 
+/*!*********************************************************************************************************************
+ * \brief Ensures fixtures under tests/data are available.
+ **********************************************************************************************************************/
 void StackUpdatesTest::initTestCase()
 {
     QVERIFY2(!libmanTestDataDir().isEmpty(), "tests/data not found");
 }
 
+/*!*********************************************************************************************************************
+ * \brief Static repo/artifact helpers plus in-memory UI smoke (Properties only — no QSettings write).
+ **********************************************************************************************************************/
 void StackUpdatesTest::staticHelpersAndUiSmoke()
 {
     qputenv("GH_TOKEN", "stackupdates-dummy-token");
@@ -159,6 +168,9 @@ void StackUpdatesTest::staticHelpersAndUiSmoke()
     dlg.clearProbe();
 }
 
+/*!*********************************************************************************************************************
+ * \brief Covers handleLatestPayload / applyLatestResult / FS helpers without opening GitHub.
+ **********************************************************************************************************************/
 void StackUpdatesTest::payloadAndFsHelpers()
 {
     qputenv("GH_TOKEN", "stackupdates-dummy-token");
@@ -246,6 +258,9 @@ void StackUpdatesTest::payloadAndFsHelpers()
     (void)dlg.shouldRetargetSettings(QStringLiteral("door"), repo + QStringLiteral("/door.exe"));
 }
 
+/*!*********************************************************************************************************************
+ * \brief Zip extract + applyInstalledToolPath on in-memory Properties (never persistToolSettings).
+ **********************************************************************************************************************/
 void StackUpdatesTest::zipExtractAndPaths()
 {
     qputenv("GH_TOKEN", "stackupdates-dummy-token");
@@ -279,6 +294,9 @@ void StackUpdatesTest::zipExtractAndPaths()
     QVERIFY(!dlg.scheduleDoorRelaunch(QString(), QString(), &relaunchErr));
 }
 
+/*!*********************************************************************************************************************
+ * \brief Early-fail install/download/extract paths and silenced refresh callbacks.
+ **********************************************************************************************************************/
 void StackUpdatesTest::earlyFailAndInstallHelpers()
 {
     qputenv("GH_TOKEN", "stackupdates-dummy-token");
@@ -368,4 +386,244 @@ void StackUpdatesTest::earlyFailAndInstallHelpers()
     }
 
     QVERIFY(!dlg.scheduleDoorRelaunch(td.path() + QStringLiteral("/missing.exe"), QString(), &err));
+}
+
+/*!*********************************************************************************************************************
+ * \brief applyLatestResult branches: up-to-date, newer, local Door checkout, Room SHA, invalid index.
+ **********************************************************************************************************************/
+void StackUpdatesTest::applyLatestResultBranches()
+{
+    qputenv("GH_TOKEN", "stackupdates-dummy-token");
+    Properties props;
+    StackUpdatesDialog dlg(&props);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    silenceAsync(dlg);
+    QVERIFY(!dlg.m_rows.isEmpty());
+
+    auto clearLatestPending = [&]() {
+        for (int i = 0; i < dlg.m_rows.size(); ++i) {
+            dlg.m_rows[i].latestPending = false;
+        }
+    };
+
+    int doorIdx = -1;
+    int roomIdx = -1;
+    for (int i = 0; i < dlg.m_rows.size(); ++i) {
+        if (dlg.m_rows[i].id == QStringLiteral("door")) {
+            doorIdx = i;
+        }
+        if (dlg.m_rows[i].id == QStringLiteral("room")) {
+            roomIdx = i;
+        }
+    }
+    QVERIFY(doorIdx >= 0);
+
+    clearLatestPending();
+    dlg.applyLatestResult(doorIdx, QStringLiteral("99"), QStringLiteral("2026-12-10T00:00:00Z"),
+                          QString(), QStringLiteral("abcdef0"), 2048000);
+    dlg.m_rows[doorIdx].installedArtifactId = QStringLiteral("99");
+    clearLatestPending();
+    dlg.applyLatestResult(doorIdx, QStringLiteral("99"), QStringLiteral("2026-12-10T00:00:00Z"),
+                          QString(), QStringLiteral("abcdef0"), 100);
+    dlg.m_rows[doorIdx].installedArtifactId = QStringLiteral("88");
+    clearLatestPending();
+    dlg.applyLatestResult(doorIdx, QStringLiteral("99"), QStringLiteral("2026-12-10T00:00:00Z"),
+                          QString(), QStringLiteral("abcdef0"), 0);
+
+    // Local Door checkout → Update disabled
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString doorRepo = td.path() + QStringLiteral("/Door");
+    QVERIFY(QDir().mkpath(doorRepo + QStringLiteral("/.git")));
+    QVERIFY(QDir().mkpath(doorRepo + QStringLiteral("/build-mingw")));
+    {
+        QFile head(doorRepo + QStringLiteral("/.git/HEAD"));
+        QVERIFY(head.open(QIODevice::WriteOnly | QIODevice::Text));
+        head.write("abcdef0123456789\n");
+    }
+    dlg.m_rows[doorIdx].path = doorRepo + QStringLiteral("/build-mingw/door.exe");
+    dlg.m_rows[doorIdx].installedArtifactId.clear();
+    clearLatestPending();
+    dlg.applyLatestResult(doorIdx, QStringLiteral("42"), QStringLiteral("2026-12-01T00:00:00Z"),
+                          QString(), QStringLiteral("abcdef0123456789"), 10);
+
+    if (roomIdx >= 0) {
+        dlg.m_rows[roomIdx].path = doorRepo; // reuse fake .git for short sha
+        clearLatestPending();
+        dlg.applyLatestResult(roomIdx, QStringLiteral("abcdef0"), QStringLiteral("2026-12-01T00:00:00Z"),
+                              QString());
+        clearLatestPending();
+        dlg.applyLatestResult(roomIdx, QStringLiteral("deadbee"), QStringLiteral("2026-12-02T00:00:00Z"),
+                              QString());
+    }
+
+    clearLatestPending();
+    dlg.applyLatestResult(-1, QStringLiteral("x"), QString(), QString());
+    dlg.refreshUpdateAllEnabled();
+}
+
+/*!*********************************************************************************************************************
+ * \brief Expired artifact payload, probe finished branches, waitProcessResponsive, installer block.
+ **********************************************************************************************************************/
+void StackUpdatesTest::probeAndPayloadBranches()
+{
+    qputenv("GH_TOKEN", "stackupdates-dummy-token");
+    Properties props;
+    StackUpdatesDialog dlg(&props);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    silenceAsync(dlg);
+    QVERIFY(!dlg.m_rows.isEmpty());
+
+    for (int i = 0; i < dlg.m_rows.size(); ++i) {
+        dlg.m_rows[i].latestPending = false;
+        dlg.m_rows[i].probePending = false;
+    }
+
+    // Expired-only artifacts → no id → "no artifact yet" (fallback already tried)
+    dlg.m_latestIndex = 0;
+    dlg.m_latestIsRoom = false;
+    dlg.m_rows[0].triedFallbackArtifact = true;
+    QJsonObject expired;
+    expired.insert(QStringLiteral("id"), 7);
+    expired.insert(QStringLiteral("expired"), true);
+    QJsonObject root;
+    root.insert(QStringLiteral("artifacts"), QJsonArray{expired});
+    dlg.handleLatestPayload(QJsonDocument(root).toJson(QJsonDocument::Compact), 200, QString());
+
+    // Probe finished with version banner
+    for (int i = 0; i < dlg.m_rows.size(); ++i) {
+        dlg.m_rows[i].probePending = false;
+    }
+    dlg.m_probeIndex = 0;
+    dlg.m_rows[0].probePending = true;
+    dlg.onProbeFinished(0, QProcess::NormalExit);
+    dlg.clearProbe();
+    // Crash with empty output + --version retry path when args match
+    for (int i = 0; i < dlg.m_rows.size(); ++i) {
+        dlg.m_rows[i].probePending = false;
+    }
+    dlg.m_probeIndex = 0;
+    dlg.m_rows[0].probePending = true;
+    dlg.m_probe.setArguments({QStringLiteral("--version")});
+    dlg.onProbeFinished(1, QProcess::CrashExit);
+    dlg.clearProbe();
+
+    (void)dlg.probeProgram(QStringLiteral("\"C:/Program Files/tool.exe\" --flag"));
+    (void)dlg.probeProgram(QString());
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString bin = td.path() + QStringLiteral("/tool.exe");
+    {
+        QFile f(bin);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("x");
+    }
+    {
+        QFile b(td.path() + QStringLiteral("/BUNDLE_SOURCE.txt"));
+        QVERIFY(b.open(QIODevice::WriteOnly | QIODevice::Text));
+        b.write("artifact_id=12345\n");
+    }
+    QCOMPARE(dlg.readInstalledArtifactId(QStringLiteral("door"), bin), QStringLiteral("12345"));
+
+    // Short-lived process for waitProcessResponsive
+    QProcess ping;
+#ifdef Q_OS_WIN
+    ping.start(QStringLiteral("cmd"), {QStringLiteral("/c"), QStringLiteral("exit 0")});
+#else
+    ping.start(QStringLiteral("true"));
+#endif
+    QVERIFY(ping.waitForStarted(3000));
+    QString err;
+    QVERIFY(dlg.waitProcessResponsive(ping, 5000, &err, nullptr, QStringLiteral("test"), QString(), 0,
+                                      QString(), 0));
+
+    // installToolUpdate: installer artifact name blocked
+    for (int i = 0; i < dlg.m_rows.size(); ++i) {
+        if (dlg.m_rows[i].id == QStringLiteral("door")) {
+            dlg.m_rows[i].artifactName = QStringLiteral("Door-Windows-installer");
+            dlg.m_rows[i].latestArtifactId = QStringLiteral("1");
+            dlg.m_rows[i].repo = QStringLiteral("IHP-GmbH/Door");
+            QVERIFY(!dlg.installToolUpdate(i, nullptr, &err, nullptr));
+            QVERIFY(err.contains(QStringLiteral("installer"), Qt::CaseInsensitive)
+                    || !err.isEmpty());
+            break;
+        }
+    }
+
+    dlg.onLatestFinished(); // no reply / null-safe
+}
+
+/*!*********************************************************************************************************************
+ * \brief Extra FS/git helpers: findGitRoot, local SHA via ref, isLocalDevBuild, countFilesRecursive.
+ **********************************************************************************************************************/
+void StackUpdatesTest::gitLocalAndFsFillers()
+{
+    qputenv("GH_TOKEN", "stackupdates-dummy-token");
+    Properties props;
+    StackUpdatesDialog dlg(&props);
+    dlg.setAttribute(Qt::WA_DontShowOnScreen, true);
+    silenceAsync(dlg);
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString doorRoot = td.path() + QStringLiteral("/Door");
+    const QString buildDir = doorRoot + QStringLiteral("/build-mingw");
+    QVERIFY(QDir().mkpath(buildDir + QStringLiteral("/bin")));
+    QVERIFY(QDir().mkpath(doorRoot + QStringLiteral("/.git/refs/heads")));
+    {
+        QFile head(doorRoot + QStringLiteral("/.git/HEAD"));
+        QVERIFY(head.open(QIODevice::WriteOnly | QIODevice::Text));
+        head.write("ref: refs/heads/main\n");
+    }
+    {
+        QFile ref(doorRoot + QStringLiteral("/.git/refs/heads/main"));
+        QVERIFY(ref.open(QIODevice::WriteOnly | QIODevice::Text));
+        ref.write("abcdef0123456789deadbeef\n");
+    }
+    {
+        QFile exe(buildDir + QStringLiteral("/bin/door.exe"));
+        QVERIFY(exe.open(QIODevice::WriteOnly));
+        exe.write("x");
+    }
+    {
+        QFile nested(buildDir + QStringLiteral("/bin/nested.txt"));
+        QVERIFY(nested.open(QIODevice::WriteOnly));
+        nested.write("n");
+    }
+
+    QCOMPARE(QDir::cleanPath(dlg.findGitRoot(buildDir + QStringLiteral("/bin/door.exe"))),
+             QDir::cleanPath(doorRoot));
+    QCOMPARE(dlg.readLocalGitShortSha(doorRoot), QStringLiteral("abcdef0"));
+    QCOMPARE(dlg.readLocalGitShortSha(buildDir + QStringLiteral("/bin/door.exe")),
+             QStringLiteral("abcdef0"));
+    QVERIFY(dlg.isLocalDevBuild(QStringLiteral("door"),
+                                buildDir + QStringLiteral("/bin/door.exe")));
+    QVERIFY(!dlg.isLocalDevBuild(QStringLiteral("door"), QString()));
+    QVERIFY(!dlg.isLocalDevBuild(QStringLiteral("emstudio"),
+                                 buildDir + QStringLiteral("/bin/door.exe")));
+
+    QVERIFY(StackUpdatesDialog::countFilesRecursive(buildDir) >= 2);
+    QCOMPARE(StackUpdatesDialog::countFilesRecursive(td.path() + QStringLiteral("/missing")),
+             qint64(0));
+
+    (void)dlg.shouldRetargetSettings(QStringLiteral("klayout"),
+                                     QStringLiteral("C:/Users/x/AppData/Local/Door/room-stack/klayout/klayout.exe"));
+    (void)dlg.shouldRetargetSettings(QStringLiteral("emstudio"),
+                                     buildDir + QStringLiteral("/EMStudio.exe"));
+    dlg.persistToolSettings(); // LIBMAN_TESTING no-op — must not touch registry
+
+    // Detached HEAD style SHA
+    QTemporaryDir td2;
+    QVERIFY(td2.isValid());
+    const QString repo2 = td2.path() + QStringLiteral("/EMStudio");
+    QVERIFY(QDir().mkpath(repo2 + QStringLiteral("/.git")));
+    {
+        QFile head(repo2 + QStringLiteral("/.git/HEAD"));
+        QVERIFY(head.open(QIODevice::WriteOnly | QIODevice::Text));
+        head.write("11223344556677889900aabbccddeeff00112233\n");
+    }
+    QCOMPARE(dlg.readLocalGitShortSha(repo2), QStringLiteral("1122334"));
+    QVERIFY(dlg.isLocalDevBuild(QStringLiteral("emstudio"),
+                                repo2 + QStringLiteral("/build/EMStudio.exe")));
 }

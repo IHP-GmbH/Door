@@ -611,6 +611,12 @@ void StackUpdatesDialog::startLatestChecks()
 
 void StackUpdatesDialog::runNextLatest()
 {
+#ifdef LIBMAN_TESTING
+    if (m_testingSilenceAsync) {
+        // Unit tests call applyLatestResult / handleLatestPayload directly; do not open network.
+        return;
+    }
+#endif
     m_latestIndex = -1;
     for (int i = 0; i < m_rows.size(); ++i) {
         if (m_rows[i].latestPending) {
@@ -2335,6 +2341,10 @@ bool StackUpdatesDialog::scheduleDoorRelaunch(const QString &newDoorExe,
 
 void StackUpdatesDialog::persistToolSettings()
 {
+#ifdef LIBMAN_TESTING
+    // QtTest must never rewrite HKCU\Software\DOOR\Tools (developer Tool Manager paths).
+    return;
+#endif
     if (!m_properties) {
         return;
     }

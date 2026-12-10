@@ -6,6 +6,9 @@
 #include <QUrl>
 #include <QtTest/QtTest>
 
+/*!*********************************************************************************************************************
+ * \brief RoomApiDocIndex load/search and RoomApiHelpPanel navigation smoke.
+ **********************************************************************************************************************/
 void RoomApiHelpTest::docIndexAndPanel()
 {
     RoomApiDocIndex idx;

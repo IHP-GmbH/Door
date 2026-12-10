@@ -7,6 +7,9 @@
 
 #include <QtTest/QtTest>
 
+/*!*********************************************************************************************************************
+ * \brief Snapshot path classifiers, skip reasons, focus cell, and loadCoreSnapshot miss path.
+ **********************************************************************************************************************/
 void SnapshotHelpersExtraTest::pathAndLoadBranches()
 {
     QTemporaryDir td;

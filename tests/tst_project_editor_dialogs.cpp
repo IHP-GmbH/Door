@@ -4,6 +4,9 @@
 #include "mainwindow.h"
 #include <QtTest/QtTest>
 
+/*!*********************************************************************************************************************
+ * \brief Import/Export dialog radio toggles only (no ProjectEditor; no QSettings write under LIBMAN_TESTING).
+ **********************************************************************************************************************/
 void ProjectEditorDialogsTest::projectEditorImportExport()
 {
     MainWindow w(QString(), QString(), nullptr);

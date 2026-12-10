@@ -10,6 +10,9 @@
 
 #include <QtTest/QtTest>
 
+/*!*********************************************************************************************************************
+ * \brief loadDoorPdk / writeDoorPdkDescriptor / openPdkTemplateJson on a temp PDK tree.
+ **********************************************************************************************************************/
 void DoorPdkTest::loadWriteAndTemplate()
 {
     QTemporaryDir td;
@@ -49,6 +52,9 @@ void DoorPdkTest::loadWriteAndTemplate()
     QVERIFY(roles.ok);
 }
 
+/*!*********************************************************************************************************************
+ * \brief DoorPdkDescriptorDialog load/parse/template smoke (DontShowOnScreen).
+ **********************************************************************************************************************/
 void DoorPdkTest::descriptorDialogSmoke()
 {
     QTemporaryDir td;

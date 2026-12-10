@@ -3,11 +3,15 @@
 
 #include <QObject>
 
+/*!*********************************************************************************************************************
+ * \brief QtTest coverage for PythonConsole path helpers (no interpreter start).
+ **********************************************************************************************************************/
 class PythonConsoleTest : public QObject
 {
     Q_OBJECT
+
 private slots:
     void pathHelpers();
 };
 
-#endif
+#endif // TST_PYTHON_CONSOLE_H

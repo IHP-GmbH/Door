@@ -12,6 +12,9 @@
 class AssistantMcp : public QObject
 {
     Q_OBJECT
+#ifdef LIBMAN_TESTING
+    friend class AssistantSmokeTest;
+#endif
 
 public:
     using ToolHandler = std::function<QJsonObject(const QJsonObject &args)>;

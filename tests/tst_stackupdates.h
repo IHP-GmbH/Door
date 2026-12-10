@@ -5,7 +5,12 @@
 
 class StackUpdatesDialog;
 
-/*! QtTest coverage for Help → Check for updates (StackUpdatesDialog). */
+/*!*********************************************************************************************************************
+ * \brief QtTest coverage for Help → Check for updates (StackUpdatesDialog).
+ *
+ * Uses in-memory Properties only. Under LIBMAN_TESTING, persistToolSettings is a no-op so
+ * HKCU\Software\DOOR\Tools is never rewritten by these tests.
+ **********************************************************************************************************************/
 class StackUpdatesTest : public QObject
 {
     Q_OBJECT
@@ -19,6 +24,9 @@ private slots:
     void payloadAndFsHelpers();
     void zipExtractAndPaths();
     void earlyFailAndInstallHelpers();
+    void applyLatestResultBranches();
+    void probeAndPayloadBranches();
+    void gitLocalAndFsFillers();
 };
 
 #endif // TST_STACKUPDATES_H

@@ -3,7 +3,9 @@
 
 #include <QObject>
 
-/*! Extra snapshot path/policy branches beyond SnapshotLayoutPolicyTest. */
+/*!*********************************************************************************************************************
+ * \brief Extra snapshot path/policy branches beyond SnapshotLayoutPolicyTest.
+ **********************************************************************************************************************/
 class SnapshotHelpersExtraTest : public QObject
 {
     Q_OBJECT
