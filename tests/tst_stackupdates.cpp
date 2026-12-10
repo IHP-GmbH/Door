@@ -269,10 +269,11 @@ void StackUpdatesTest::zipExtractAndPaths()
     QVERIFY2(dlg.extractZip(zipPath, dest, &err), qPrintable(err));
     QVERIFY(QFileInfo::exists(dest + QStringLiteral("/payload/hello.txt")));
 
+    // Do NOT call persistToolSettings(): it writes QSettings("DOOR") and would
+    // pollute the developer's real Tool Manager paths with temp fixtures.
     dlg.applyInstalledToolPath(QStringLiteral("door"), dest + QStringLiteral("/door.exe"));
     dlg.applyInstalledToolPath(QStringLiteral("emstudio"), dest + QStringLiteral("/EMStudio.exe"));
     dlg.applyInstalledToolPath(QStringLiteral("klayout"), dest + QStringLiteral("/klayout.exe"));
-    dlg.persistToolSettings();
 
     QString relaunchErr;
     QVERIFY(!dlg.scheduleDoorRelaunch(QString(), QString(), &relaunchErr));
@@ -341,11 +342,11 @@ void StackUpdatesTest::earlyFailAndInstallHelpers()
     (void)dlg.findToolBinary(QStringLiteral("nope"), td.path());
 
     QVERIFY(dlg.shouldRetargetSettings(QStringLiteral("door"), QString()));
+    // In-memory Properties only — never persistToolSettings() (see zipExtractAndPaths).
     dlg.applyInstalledToolPath(QStringLiteral("qucs"), nest + QStringLiteral("/qucs-s.exe"));
     dlg.applyInstalledToolPath(QStringLiteral("xschem"), nest + QStringLiteral("/xschem"));
     dlg.applyInstalledToolPath(QStringLiteral("room"), nest);
     dlg.applyInstalledToolPath(QStringLiteral("door"), nest + QStringLiteral("/door.exe"));
-    dlg.persistToolSettings();
 
     dlg.onRefreshClicked(); // silenced async
     dlg.m_latestIndex = -1;
