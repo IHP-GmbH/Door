@@ -1,0 +1,12 @@
+{
+    "format": "door-agent-skill/1",
+    "id": "em-sparam-tb",
+    "title": "EM S-parameter testbench",
+    "enabled": true,
+    "tags": [
+        "em",
+        "room",
+        "interop"
+    ],
+    "body": "EM lookalike / S-parameter testbench (ROOM interoperability):\n- PREFERRED: for “S-param TB / lookalike TB / create testbench for selected EM cell”, call create_em_sparam_tb ONCE (no args). It builds a ROOM *.schematic.room in-process (Pac wires snapped to DUT symbol pins + Smith charts for S-params by default), registers <cell>_tb/schematic. Then short Done — see Messages. Do NOT write .sch via run_python; do NOT call qucs_to_room yourself.\n- NEVER exec() / exec(line) on model.py (NameError: settings). NEVER build freqs with range(int(fstart),…) (billions of points). NEVER break quoted strings across lines in run_python (SyntaxError).\n- em.lookalike=1 is a FLAG on the DUT *.symbol.room — NOT a master cell to instance.\n- Prefer sources/ground from analogLib / common (Pac, GND) when present in CORE_PRIMITIVE_LIBS.\n- Smith charts must use dataset names like ngspice/ac.s_1_1 (not bare S_1_1).\n- Manual fallback only if create_em_sparam_tb is missing: print fstart/fstop/fstep lines from emsetup_model_py (or use _door_parse_em_freqs()); pins via room.open(symbol_path); copy EMTest Qucs pattern; Path.write_text('''...'''); qucs_to_room <in.sch> <out.schematic.room>; register_view.\n"
+}

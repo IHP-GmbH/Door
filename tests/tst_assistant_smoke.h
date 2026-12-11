@@ -16,6 +16,8 @@ private slots:
     void panelAndAgentSmoke();
     void agentHttpPayloadBranches();
     void mcpHeuristicAndFormat();
+    void systemPromptEmLookalikeRules();
+    void agentSkillsStoreAndPrompt();
 };
 
 #endif // TST_ASSISTANT_SMOKE_H

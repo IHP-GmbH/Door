@@ -565,6 +565,13 @@ jobs:
           if exist door_console.py copy /Y door_console.py dist\door_console.py
           if exist python\door_console.py copy /Y python\door_console.py dist\python\door_console.py
 
+          rem Assistant Agent Skills (shipped next to door.exe).
+          if exist agent-skills (
+            xcopy /E /I /Y agent-skills dist\agent-skills
+          ) else if exist ..\resources\agent-skills (
+            xcopy /E /I /Y ..\resources\agent-skills dist\agent-skills
+          )
+
       - name: Build Windows installer
         shell: pwsh
         run: |

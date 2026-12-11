@@ -3,7 +3,13 @@
 #include "assistant/assistantagent.h"
 #include "assistant/assistantchatpanel.h"
 #include "assistant/assistantmcp.h"
+#include "assistant/skillcrypto.h"
+#include "assistant/skillstore.h"
 
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -188,4 +194,125 @@ void AssistantSmokeTest::mcpHeuristicAndFormat()
 
     QVERIFY(mcp.formatToolReply(QStringLiteral("broken"), bad).contains(QStringLiteral("failed")));
     QVERIFY(mcp.formatListToolsReply().contains(QStringLiteral("list_tools")));
+}
+
+/*!*********************************************************************************************************************
+ * \brief System prompt must document EM lookalike TB + cell_dir (no invented PDK paths).
+ **********************************************************************************************************************/
+void AssistantSmokeTest::systemPromptEmLookalikeRules()
+{
+    AssistantMcp mcp;
+    mcp.registerTool(
+        QStringLiteral("get_app_state"), QStringLiteral("state"), QJsonObject(),
+        [](const QJsonObject &) {
+            return AssistantMcp::okResult(QJsonObject{
+                {QStringLiteral("library"), QStringLiteral("Balun_140-170G")},
+                {QStringLiteral("cell"), QStringLiteral("Balun_140-170G_RupokDas_with_ports")},
+                {QStringLiteral("view"), QString()},
+                {QStringLiteral("resolved_view"), QStringLiteral("symbol")},
+                {QStringLiteral("view_path"),
+                 QStringLiteral("C:/examples/Balun/symbol.room")},
+                {QStringLiteral("cell_dir"), QStringLiteral("C:/examples/Balun")},
+                {QStringLiteral("symbol_path"),
+                 QStringLiteral("C:/examples/Balun/symbol.room")},
+                {QStringLiteral("emsetup_model_py"),
+                 QStringLiteral("C:/examples/Balun/cell.emsetup/nominal/model.py")},
+                {QStringLiteral("configured"), true},
+            });
+        });
+
+    AssistantAgent agent;
+    agent.setMcp(&mcp);
+    const QString prompt = agent.buildSystemPrompt();
+    QVERIFY(prompt.contains(QStringLiteral("em.lookalike")));
+    QVERIFY(prompt.contains(QStringLiteral("cell_dir")));
+    QVERIFY(prompt.contains(QStringLiteral("emsetup_model_py")));
+    QVERIFY(prompt.contains(QStringLiteral("create_em_sparam_tb")));
+    QVERIFY(prompt.contains(QStringLiteral("NEVER invent design paths")));
+    QVERIFY(prompt.contains(QStringLiteral("NEVER reassign cell_dir")));
+    QVERIFY(prompt.contains(QStringLiteral("NEVER exec")));
+    QVERIFY(prompt.contains(QStringLiteral("cell_dir=C:/examples/Balun")));
+    QVERIFY(prompt.contains(QStringLiteral("emsetup_model_py=C:/examples/Balun")));
+}
+
+/*!*********************************************************************************************************************
+ * \brief Shipped seed exists; SkillStore save/load + encrypt round-trip; enabled body reaches the prompt.
+ **********************************************************************************************************************/
+void AssistantSmokeTest::agentSkillsStoreAndPrompt()
+{
+    // Resolve repo seed from this source file (works in local + CI trees).
+    const QString srcDir = QFileInfo(QStringLiteral(__FILE__)).absolutePath();
+    const QString foundSeed = QDir(srcDir).absoluteFilePath(
+        QStringLiteral("../resources/agent-skills/em-sparam-tb.door-skill.json"));
+    QVERIFY2(QFile::exists(foundSeed), qPrintable(foundSeed));
+
+    QFile seedFile(foundSeed);
+    QVERIFY(seedFile.open(QIODevice::ReadOnly));
+    const QJsonObject seedObj = QJsonDocument::fromJson(seedFile.readAll()).object();
+    seedFile.close();
+    QCOMPARE(seedObj.value(QStringLiteral("format")).toString(),
+             QStringLiteral("door-agent-skill/1"));
+    QCOMPARE(seedObj.value(QStringLiteral("id")).toString(), QStringLiteral("em-sparam-tb"));
+    QVERIFY(seedObj.value(QStringLiteral("body")).toString().contains(QStringLiteral("create_em_sparam_tb")));
+    const QJsonArray tags = seedObj.value(QStringLiteral("tags")).toArray();
+    QVERIFY(tags.contains(QStringLiteral("room")));
+    QVERIFY(tags.contains(QStringLiteral("interop")));
+    QVERIFY(!tags.contains(QStringLiteral("qucs")));
+
+    // Install-tree layout: skills next to the running binary (same as room-stack / POST_BUILD).
+    const QString installSkills =
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("agent-skills"));
+    QDir().mkpath(installSkills);
+    const QString installedSeed =
+        QDir(installSkills).filePath(QStringLiteral("em-sparam-tb.door-skill.json"));
+    QFile::remove(installedSeed);
+    QVERIFY(QFile::copy(foundSeed, installedSeed));
+
+    SkillStore store;
+    store.reload();
+    const AgentSkill shipped = store.skillById(QStringLiteral("em-sparam-tb"));
+    QCOMPARE(shipped.id, QStringLiteral("em-sparam-tb"));
+    QVERIFY(shipped.enabled);
+    QVERIFY(!shipped.locked);
+    QVERIFY(shipped.body.contains(QStringLiteral("create_em_sparam_tb")));
+
+    AgentSkill custom;
+    custom.id = QStringLiteral("tst-skill-prompt");
+    custom.title = QStringLiteral("Test skill");
+    custom.enabled = true;
+    custom.tags = QStringList{QStringLiteral("test")};
+    custom.body = QStringLiteral("UNIQUE_AGENT_SKILL_MARKER_42");
+    QString err;
+    QVERIFY2(store.saveClearSkill(custom, &err), qPrintable(err));
+    QVERIFY(store.enabledBodies().join(QLatin1Char('\n')).contains(QStringLiteral("UNIQUE_AGENT_SKILL_MARKER_42")));
+
+#ifdef Q_OS_WIN
+    QString encErr;
+    QJsonObject clearSkill;
+    clearSkill.insert(QStringLiteral("format"), QStringLiteral("door-agent-skill/1"));
+    clearSkill.insert(QStringLiteral("id"), QStringLiteral("enc-round"));
+    clearSkill.insert(QStringLiteral("title"), QStringLiteral("Enc"));
+    clearSkill.insert(QStringLiteral("enabled"), true);
+    clearSkill.insert(QStringLiteral("tags"), QJsonArray{QStringLiteral("t")});
+    clearSkill.insert(QStringLiteral("body"), QStringLiteral("secret-body"));
+    const QJsonObject env =
+        SkillCrypto::encryptSkill(clearSkill, QStringLiteral("test-pass-phrase"), &encErr);
+    QVERIFY2(!env.isEmpty(), qPrintable(encErr));
+    QCOMPARE(env.value(QStringLiteral("format")).toString(),
+             QStringLiteral("door-agent-skill-enc/1"));
+    const QJsonObject dec =
+        SkillCrypto::decryptSkill(env, QStringLiteral("test-pass-phrase"), &encErr);
+    QVERIFY2(!dec.isEmpty(), qPrintable(encErr));
+    QCOMPARE(dec.value(QStringLiteral("body")).toString(), QStringLiteral("secret-body"));
+    QVERIFY(SkillCrypto::decryptSkill(env, QStringLiteral("wrong"), &encErr).isEmpty());
+#endif
+
+    AssistantAgent agent;
+    const QString prompt = agent.buildSystemPrompt();
+    QVERIFY(prompt.contains(QStringLiteral("## Agent skills")));
+    QVERIFY(prompt.contains(QStringLiteral("UNIQUE_AGENT_SKILL_MARKER_42")));
+    QVERIFY(prompt.contains(QStringLiteral("create_em_sparam_tb")));
+
+    store.removeSkill(QStringLiteral("tst-skill-prompt"));
+    QFile::remove(installedSeed);
 }

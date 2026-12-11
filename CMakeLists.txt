@@ -189,6 +189,9 @@ set(SOURCES
     src/assistant/assistantagent.cpp
     src/assistant/assistantchatpanel.cpp
     src/assistant/securestore.cpp
+    src/assistant/skillcrypto.cpp
+    src/assistant/skillstore.cpp
+    src/assistant/agentskillsdialog.cpp
     src/assistant/roommcpclient.cpp
 
     extension/variantmanager.cpp
@@ -270,6 +273,9 @@ set(HEADERS
     src/assistant/assistantagent.h
     src/assistant/assistantchatpanel.h
     src/assistant/securestore.h
+    src/assistant/skillcrypto.h
+    src/assistant/skillstore.h
+    src/assistant/agentskillsdialog.h
     src/assistant/roommcpclient.h
 
     extension/variantmanager.h
@@ -387,7 +393,7 @@ target_link_libraries(door PRIVATE
 )
 
 if(WIN32)
-    target_link_libraries(door PRIVATE crypt32 ole32 uuid)
+    target_link_libraries(door PRIVATE crypt32 bcrypt ole32 uuid)
 endif()
 
 # CML driver next to the binary (python/door_console.py).
@@ -400,6 +406,15 @@ add_custom_command(TARGET door POST_BUILD
             "${CMAKE_SOURCE_DIR}/python/libman_console.py"
             "$<TARGET_FILE_DIR:door>/python/libman_console.py"
     COMMENT "Deploying door_console.py next to door"
+)
+
+# Shipped Assistant skills next to door.exe (editable overrides go to AppData).
+add_custom_command(TARGET door POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:door>/agent-skills"
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_SOURCE_DIR}/resources/agent-skills"
+            "$<TARGET_FILE_DIR:door>/agent-skills"
+    COMMENT "Deploying agent-skills next to door"
 )
 
 if(LIBMAN_USE_ROOM)

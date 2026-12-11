@@ -313,6 +313,7 @@ private slots:
     void                                onPythonLibmanCommand(const QJsonObject &cmd);
 
     void                                on_actionTools_triggered();
+    void                                on_actionAgentSkills_triggered();
     void                                on_actionProjects_triggered();
     void                                on_actionKeyBindings_triggered();
     void                                on_actionOpenMostRecent_triggered();
@@ -578,6 +579,16 @@ private:
     QString                             generateCopyName(const QString &, const QString &, const QString &suffix = "") const;
 
     QString                             getViewPath(const QString &, const QString &, const QString &) const;
+    /*! Prefer selected view, else symbol/layout/emmodel/…; fills *viewNameOut when non-null. */
+    QString                             resolvePreferredViewPath(const QString &libName,
+                                                                const QString &groupName,
+                                                                QString *viewNameOut = nullptr) const;
+    /*! Absolute cell folder from any registered/discovered view, else libRoot/cell. */
+    QString                             resolveCellDirectory(const QString &libName,
+                                                             const QString &groupName) const;
+    /*! Absolute path to <cell>.emsetup/…/model.py when present. */
+    QString                             resolveEmSetupModelPy(const QString &libName,
+                                                              const QString &groupName) const;
 
     QString                             getCurrentViewName() const;
     QString                             getCurrentGroupName() const;

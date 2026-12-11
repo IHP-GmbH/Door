@@ -262,6 +262,27 @@ for py in \
     fi
 done
 
+# Assistant Agent Skills (next to door ELF in bin/ — applicationDirPath; also bundle root).
+skills_src=""
+for cand in \
+    "$BUILD_DIR/agent-skills" \
+    "$BUILD_DIR/bin/agent-skills" \
+    "$BUILD_DIR/release/agent-skills" \
+    "$ROOT/resources/agent-skills"; do
+    if [[ -d "$cand" ]] && ls "$cand"/*.door-skill.* >/dev/null 2>&1; then
+        skills_src="$cand"
+        break
+    fi
+done
+if [[ -n "$skills_src" ]]; then
+    mkdir -p "$DIST/bin/agent-skills" "$DIST/agent-skills"
+    cp -a "$skills_src"/. "$DIST/bin/agent-skills/"
+    cp -a "$skills_src"/. "$DIST/agent-skills/"
+    echo "Bundled agent-skills from $skills_src"
+else
+    echo "WARNING: agent-skills not found (resources/agent-skills or build tree)" >&2
+fi
+
 cat >"$DIST/door-run.sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail

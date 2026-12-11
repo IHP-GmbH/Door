@@ -376,6 +376,7 @@
     </property>
     <addaction name="actionProjects"/>
     <addaction name="actionTools"/>
+    <addaction name="actionAgentSkills"/>
     <addaction name="separator"/>
     <addaction name="actionKeyBindings"/>
    </widget>
@@ -477,6 +478,11 @@
   <action name="actionTools">
    <property name="text">
     <string>Tools</string>
+   </property>
+  </action>
+  <action name="actionAgentSkills">
+   <property name="text">
+    <string>Agent Skills...</string>
    </property>
   </action>
   <action name="actionKeyBindings">

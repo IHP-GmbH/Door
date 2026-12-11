@@ -4,7 +4,7 @@
 
 QT += core gui widgets testlib concurrent network
 LIBS += -lz
-win32:LIBS += -lcrypt32 -lole32 -luuid
+win32:LIBS += -lcrypt32 -lbcrypt -lole32 -luuid
 
 TEMPLATE = app
 TARGET = tst_libman_gui
@@ -49,6 +49,9 @@ SOURCES += \
     $$PWD/../src/assistant/assistantagent.cpp \
     $$PWD/../src/assistant/assistantchatpanel.cpp \
     $$PWD/../src/assistant/securestore.cpp \
+    $$PWD/../src/assistant/skillcrypto.cpp \
+    $$PWD/../src/assistant/skillstore.cpp \
+    $$PWD/../src/assistant/agentskillsdialog.cpp \
     $$PWD/../src/assistant/roommcpclient.cpp \
     $$PWD/../extension/variantmanager.cpp \
     $$PWD/../extension/variantfactory.cpp \
@@ -151,6 +154,9 @@ HEADERS += \
     $$PWD/../src/assistant/assistantagent.h \
     $$PWD/../src/assistant/assistantchatpanel.h \
     $$PWD/../src/assistant/securestore.h \
+    $$PWD/../src/assistant/skillcrypto.h \
+    $$PWD/../src/assistant/skillstore.h \
+    $$PWD/../src/assistant/agentskillsdialog.h \
     $$PWD/../src/assistant/roommcpclient.h \
     $$PWD/../src/klayout_tools.h \
     $$PWD/../src/libfileparser.h \
@@ -240,6 +246,9 @@ RESOURCES += \
 
 TESTDATA += \
     $$PWD/data/sg13g2.projects \
+    $$PWD/data/volker_cascode/cascode.gds \
+    $$PWD/data/volker_cascode/cascode.layout.room \
+    $$PWD/data/volker_cascode/SOURCE.txt \
     $$PWD/data/ota1336.projects \
     $$PWD/data/OTA1336/schematic/xschem/OTA1336.schematic.room \
     $$PWD/data/OTA1336/schematic/xschem/OTA1336.symbol.room \

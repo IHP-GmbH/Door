@@ -15,7 +15,7 @@ DEFINES += QT_NO_DEPRECATED_WARNINGS
 INCLUDEPATH += src src/assistant
 
 LIBS += -lz
-win32:LIBS += -lcrypt32 -lole32 -luuid
+win32:LIBS += -lcrypt32 -lbcrypt -lole32 -luuid
 
 win32 {
     QMAKE_CXXFLAGS += -Wa,-mbig-obj
@@ -43,6 +43,9 @@ SOURCES += \
     src/assistant/assistantagent.cpp \
     src/assistant/assistantchatpanel.cpp \
     src/assistant/securestore.cpp \
+    src/assistant/skillcrypto.cpp \
+    src/assistant/skillstore.cpp \
+    src/assistant/agentskillsdialog.cpp \
     src/assistant/roommcpclient.cpp \
     src/python_console.cpp \
     src/roomapidocindex.cpp \
@@ -113,6 +116,9 @@ HEADERS += \
     src/assistant/assistantagent.h \
     src/assistant/assistantchatpanel.h \
     src/assistant/securestore.h \
+    src/assistant/skillcrypto.h \
+    src/assistant/skillstore.h \
+    src/assistant/agentskillsdialog.h \
     src/assistant/roommcpclient.h \
     src/room_python_path.h \
     src/python_console.h \
@@ -228,6 +234,9 @@ win32 {
     QMAKE_POST_LINK += $$quote(cmd //c if not exist $$shell_path($$CONSOLE_DST/python) mkdir $$shell_path($$CONSOLE_DST/python))$$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$shell_path($$LIBMAN_ROOT/python/door_console.py) $$shell_path($$CONSOLE_DST/python/door_console.py))$$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$shell_path($$LIBMAN_ROOT/python/libman_console.py) $$shell_path($$CONSOLE_DST/python/libman_console.py))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$shell_path($$CONSOLE_DST/agent-skills) mkdir $$shell_path($$CONSOLE_DST/agent-skills))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c xcopy /E /I /Y $$shell_path($$LIBMAN_ROOT/resources/agent-skills) $$shell_path($$CONSOLE_DST/agent-skills))$$escape_expand(\\n\\t)
 } else {
     QMAKE_POST_LINK += $$quote(mkdir -p $$shell_path($$CONSOLE_DST/python) && cp -f $$shell_path($$LIBMAN_ROOT/python/door_console.py) $$shell_path($$CONSOLE_DST/python/door_console.py) && cp -f $$shell_path($$LIBMAN_ROOT/python/libman_console.py) $$shell_path($$CONSOLE_DST/python/libman_console.py))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(mkdir -p $$shell_path($$CONSOLE_DST/agent-skills) && cp -a $$shell_path($$LIBMAN_ROOT/resources/agent-skills)/. $$shell_path($$CONSOLE_DST/agent-skills)/)$$escape_expand(\\n\\t)
 }

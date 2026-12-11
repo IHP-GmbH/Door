@@ -147,6 +147,25 @@ public:
         return w->resolveCellViewFromPath(filePath, groupName, viewName);
     }
 
+    static QString resolveCellDirectory(MainWindow *w, const QString &libName,
+                                        const QString &groupName)
+    {
+        return w->resolveCellDirectory(libName, groupName);
+    }
+
+    static QString resolveEmSetupModelPy(MainWindow *w, const QString &libName,
+                                         const QString &groupName)
+    {
+        return w->resolveEmSetupModelPy(libName, groupName);
+    }
+
+    static QString resolvePreferredViewPath(MainWindow *w, const QString &libName,
+                                            const QString &groupName,
+                                            QString *viewNameOut = nullptr)
+    {
+        return w->resolvePreferredViewPath(libName, groupName, viewNameOut);
+    }
+
     static void loadProjectFile(MainWindow *w, const QString &fileName)
     {
         w->loadProjectFile(fileName);

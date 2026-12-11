@@ -20,6 +20,7 @@
 
 #include "assistantagent.h"
 #include "assistantmcp.h"
+#include "skillstore.h"
 
 #include <QFile>
 #include <QJsonArray>
@@ -192,8 +193,29 @@ QString AssistantAgent::buildSystemPrompt() const
         "- “selected / currently selected / current view” ALWAYS means the LIVE SELECTION "
         "block below. NEVER reuse a path pasted earlier in the chat.\n"
         "- get_app_state / get_tech_info are DOOR MCP tools. There is NO room.get_app_state().\n"
-        "- run_python injects: view_path, library, cell, view, pdk_root, pdk, pdk_path.\n"
+        "- run_python injects: view_path, cell_dir, symbol_path, emsetup_model_py, "
+        "library, cell, view, resolved_view, pdk_root, pdk, pdk_path. "
+        "cell_dir is absolute (authoritative) even if the View pane is empty.\n"
+        "- NEVER reassign cell_dir / view_path / symbol_path / emsetup_model_py to "
+        "relative paths (e.g. 'EMStudio/examples/...'). Use the injected absolutes.\n"
+        "- NEVER invent design paths under pdk_root / IHP-Open-PDK for project cells. "
+        "Always print(cell_dir, emsetup_model_py, symbol_path or view_path) before I/O.\n"
         "- room.open() ONLY accepts *.room. NEVER open project_file / *.projects.\n"
+        "- If LIVE SELECTION cell_dir is set but view is empty, still proceed: use "
+        "emsetup_model_py for freqs and symbol_path (or view_path) for pins. "
+        "Only ask the user to click a view when cell_dir is also empty. "
+        "Never claim Done after Open failures.\n"
+        "- Do NOT invent ROOM methods (no content.add_sp_analysis, no new_cell.register_view, "
+        "no Cell.path(), no cell named 'em.lookalike'). If unsure, room_api_help / "
+        "room_api_dir first.\n"
+        "\n"
+        "EM lookalike / S-parameter testbench:\n"
+        "- PREFERRED: call create_em_sparam_tb ONCE (no args) for S-param/lookalike TB on "
+        "the selected EM cell. Detailed ROOM interop workflow is in Agent skills "
+        "(em-sparam-tb).\n"
+        "- em.lookalike=1 is a FLAG on the DUT *.symbol.room — NOT a master cell to instance.\n"
+        "- NEVER exec() / exec(line) on model.py; NEVER range(int(fstart),…) for freqs; "
+        "NEVER break quoted strings across lines in run_python.\n"
         "\n"
         "PDK / layout policy:\n"
         "- PDK is bound via project pdk(\"name\", \"path\") + .door-pdk.json in the PDK root "
@@ -236,8 +258,10 @@ QString AssistantAgent::buildSystemPrompt() const
         "- Mutate: cnt.set_instance_property_by_name('Vdd','value','1.4') then db.save() "
         "(path optional after open; do NOT assign inst.properties[...] alone).\n"
         "- Pin: pin.name, pin.dir. Cell: cell.name() — method with ().\n"
-        "- Typical run_python:\n"
+        "- Typical run_python (only if view_path is a real *.room):\n"
         "    import room\n"
+        "    if not view_path:\n"
+        "        raise SystemExit('select a *.room view first')\n"
         "    db = room.open(view_path)\n"
         "    c = db.find_cell(cell) or db.cells()[0]\n"
         "    cnt = c.content()\n"
@@ -256,7 +280,14 @@ QString AssistantAgent::buildSystemPrompt() const
         lines << QStringLiteral("  library=%1").arg(st.value(QStringLiteral("library")).toString());
         lines << QStringLiteral("  cell=%1").arg(st.value(QStringLiteral("cell")).toString());
         lines << QStringLiteral("  view=%1").arg(st.value(QStringLiteral("view")).toString());
+        lines << QStringLiteral("  resolved_view=%1")
+                     .arg(st.value(QStringLiteral("resolved_view")).toString());
         lines << QStringLiteral("  view_path=%1").arg(st.value(QStringLiteral("view_path")).toString());
+        lines << QStringLiteral("  cell_dir=%1").arg(st.value(QStringLiteral("cell_dir")).toString());
+        lines << QStringLiteral("  symbol_path=%1")
+                     .arg(st.value(QStringLiteral("symbol_path")).toString());
+        lines << QStringLiteral("  emsetup_model_py=%1")
+                     .arg(st.value(QStringLiteral("emsetup_model_py")).toString());
         lines << QStringLiteral("  pdk_root=%1").arg(st.value(QStringLiteral("pdk_root")).toString());
         lines << QStringLiteral("  pdk=%1").arg(st.value(QStringLiteral("pdk")).toString());
         lines << QStringLiteral("  pdk_path=%1").arg(st.value(QStringLiteral("pdk_path")).toString());
@@ -272,6 +303,16 @@ QString AssistantAgent::buildSystemPrompt() const
                      .arg(techNames.isEmpty() ? QStringLiteral("(none)")
                                               : techNames.join(QLatin1Char(',')));
         lines << QString();
+    }
+
+    {
+        SkillStore skills;
+        const QStringList bodies = skills.enabledBodies();
+        if (!bodies.isEmpty()) {
+            lines << QStringLiteral("## Agent skills");
+            lines << bodies;
+            lines << QString();
+        }
     }
 
     lines << QStringLiteral("Registered tools:");

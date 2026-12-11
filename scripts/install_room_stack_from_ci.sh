@@ -933,6 +933,28 @@ run_self_test() {
       ;;
   esac
 
+  # attach_agent_skills fallback source (defined later) — seed must live in the Door tree.
+  _skills_src="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/resources/agent-skills"
+  if [[ -f "$_skills_src/em-sparam-tb.door-skill.json" ]]; then
+    echo "OK: resources/agent-skills seed present for stack install"
+  else
+    echo "FAIL: missing $_skills_src/em-sparam-tb.door-skill.json" >&2
+    fail=1
+  fi
+  # Simulate install layout used by attach_agent_skills (next to door ELF).
+  rm -rf /tmp/room-skills-test
+  mkdir -p /tmp/room-skills-test/bin/agent-skills
+  if [[ -d "$_skills_src" ]]; then
+    cp -a "$_skills_src"/. /tmp/room-skills-test/bin/agent-skills/
+  fi
+  if [[ -f /tmp/room-skills-test/bin/agent-skills/em-sparam-tb.door-skill.json ]]; then
+    echo "OK: agent-skills install layout (bin/agent-skills/em-sparam-tb)"
+  else
+    echo "FAIL: could not stage em-sparam-tb into bin/agent-skills" >&2
+    fail=1
+  fi
+  rm -rf /tmp/room-skills-test
+
   _san="$(sanitize_gh_token $'ghp_abc123\r\n')"
   assert_eq "$_san" "ghp_abc123" "sanitize strips CR/LF from PAT"
 
@@ -1435,6 +1457,56 @@ PY
   chmod +x "$run_sh"
 }
 
+# Ensure Assistant agent-skills sit next to the door binary (and bundle root).
+attach_agent_skills() {
+  local door_prefix="$1"
+  local run_sh exe bundle skills_dst found script_root skills_src
+  run_sh="$(find_exec "$door_prefix" door-run.sh || true)"
+  exe="$(find_exec "$door_prefix" door || true)"
+  [[ -n "$run_sh" || -n "$exe" ]] || return 0
+
+  if [[ -n "$exe" ]]; then
+    bundle="$(cd "$(dirname "$exe")" && pwd)"
+  else
+    bundle="$(cd "$(dirname "$run_sh")" && pwd)"
+  fi
+  skills_dst="$bundle/agent-skills"
+
+  if [[ -f "$skills_dst/em-sparam-tb.door-skill.json" ]]; then
+    info "Agent skills already at $skills_dst"
+  else
+    found="$(find "$door_prefix" -type f -name 'em-sparam-tb.door-skill.json' 2>/dev/null | head -n1 || true)"
+    if [[ -n "$found" ]]; then
+      mkdir -p "$skills_dst"
+      cp -a "$(dirname "$found")/." "$skills_dst/"
+      info "Installed agent-skills from bundle into $skills_dst"
+    else
+      script_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+      skills_src="$script_root/resources/agent-skills"
+      if [[ -d "$skills_src" ]] \
+          && ls "$skills_src"/*.door-skill.* >/dev/null 2>&1; then
+        mkdir -p "$skills_dst"
+        cp -a "$skills_src"/. "$skills_dst/"
+        info "Installed agent-skills from $skills_src into $skills_dst"
+      else
+        info "No agent-skills in artifact or Door checkout — skip"
+      fi
+    fi
+  fi
+
+  # Also mirror next to door-run.sh when it lives outside bin/ (dist-bundle layout).
+  if [[ -n "$run_sh" ]]; then
+    local run_dir
+    run_dir="$(cd "$(dirname "$run_sh")" && pwd)"
+    if [[ "$run_dir" != "$bundle" && -d "$skills_dst" \
+          && ! -f "$run_dir/agent-skills/em-sparam-tb.door-skill.json" ]]; then
+      mkdir -p "$run_dir/agent-skills"
+      cp -a "$skills_dst"/. "$run_dir/agent-skills/"
+      info "Mirrored agent-skills to $run_dir/agent-skills"
+    fi
+  fi
+}
+
 # Drop Room's python package (+ room_c if available) next to door so `import room` works.
 attach_room_python() {
   local door_prefix="$1"
@@ -1585,6 +1657,7 @@ repair_installed_tool() {
       exe="$(find_exec "$prefix" door-run.sh door)" || return 0
       patch_run_script_symlink_safe "$exe"
       attach_room_python "$prefix" || true
+      attach_agent_skills "$prefix" || true
       exe="$(find_exec "$prefix" door-run.sh door)"
       link_into_bin "$exe" door
       link_door_converters_into_bin "$prefix"
@@ -1850,6 +1923,7 @@ install_one() {
         || die "door binary not found under $prefix"
       patch_run_script_symlink_safe "$exe"
       attach_room_python "$prefix"
+      attach_agent_skills "$prefix"
       # Re-resolve after possible patch/attach.
       exe="$(find_exec "$prefix" door-run.sh door)"
       link_into_bin "$exe" door

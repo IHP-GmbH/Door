@@ -113,6 +113,258 @@ bool watchPathsEqual(const QString &left, const QString &right)
 #endif
 }
 
+struct EmSetupFreqs {
+    double fstart = 0.0;
+    double fstop = 0.0;
+    double fstep = 0.0;
+    bool valid() const
+    {
+        return fstart > 0.0 && fstop > fstart && fstep > 0.0;
+    }
+};
+
+EmSetupFreqs parseEmSetupFreqsFromModelPy(const QString &modelPyPath)
+{
+    EmSetupFreqs out;
+    QFile f(modelPyPath);
+    if(!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return out;
+    }
+    const QString text = QString::fromUtf8(f.readAll());
+    static const QRegularExpression re(
+        QStringLiteral(R"(settings\[['\"]f(start|stop|step)['\"]\]\s*=\s*([0-9.eE+-]+))"));
+    auto it = re.globalMatch(text);
+    while(it.hasNext()) {
+        const QRegularExpressionMatch m = it.next();
+        const QString key = m.captured(1);
+        bool ok = false;
+        const double val = m.captured(2).toDouble(&ok);
+        if(!ok) {
+            continue;
+        }
+        if(key == QLatin1String("start")) {
+            out.fstart = val;
+        } else if(key == QLatin1String("stop")) {
+            out.fstop = val;
+        } else if(key == QLatin1String("step")) {
+            out.fstep = val;
+        }
+    }
+    return out;
+}
+
+QString formatQucsFreq(double hz)
+{
+    auto trimNum = [](double v) {
+        QString s = QString::number(v, 'g', 12);
+        if(s.contains(QLatin1Char('.'))) {
+            while(s.endsWith(QLatin1Char('0'))) {
+                s.chop(1);
+            }
+            if(s.endsWith(QLatin1Char('.'))) {
+                s.chop(1);
+            }
+        }
+        return s;
+    };
+    if(hz >= 1e9) {
+        return trimNum(hz / 1e9) + QStringLiteral(" GHz");
+    }
+    if(hz >= 1e6) {
+        return trimNum(hz / 1e6) + QStringLiteral(" MHz");
+    }
+    if(hz >= 1e3) {
+        return trimNum(hz / 1e3) + QStringLiteral(" kHz");
+    }
+    return trimNum(hz) + QStringLiteral(" Hz");
+}
+
+struct EmDutPin {
+    QString name;
+    qint64 dbuX = 0; /*!< Symbol pin X in ROOM dbu. */
+    qint64 dbuY = 0;
+};
+
+/*! Build Qucs S-param TB with Pac wires snapped to DUT Lib pin centers (symbol dbu / scale).
+ *  Pac/GND stay native Qucs types (required for ngspice SP); ROOM import attaches
+ *  core.primitive → analogLib/Pac|GND (or commonLib/gnd) when those libs are on the
+ *  primitive search path. */
+QString buildEmLookalikeQucsSch(const QString &library,
+                                const QString &dutCell,
+                                const QVector<EmDutPin> &dutPins,
+                                double symbolDbuPerMicron,
+                                const EmSetupFreqs &freqs,
+                                const QString &tbName)
+{
+    const int n = dutPins.size();
+    const int spPoints =
+        qMax(2, int(qRound((freqs.fstop - freqs.fstart) / freqs.fstep)) + 1);
+    const QString f0 = formatQucsFreq(freqs.fstart);
+    const QString f1 = formatQucsFreq(freqs.fstop);
+    const double scale = (symbolDbuPerMicron > 0.0) ? symbolDbuPerMicron : 1000.0;
+    const int libX = 450;
+    const int libY = 250;
+    // Keep Pac signal horizontals clear of other Pac GND pins (GND is at pacY+70;
+    // Room net-name reach used to be 40 — spacing must stay well above that).
+    const int rightPacYPitch = 180;
+    const int doglegStub = 40;
+
+    QStringList nutmeg;
+    nutmeg << QStringLiteral("S11_dB=dB(S_1_1)");
+    if(n >= 2) {
+        nutmeg << QStringLiteral("S21_dB=dB(S_2_1)");
+        nutmeg << QStringLiteral("S12_dB=dB(S_1_2)");
+        nutmeg << QStringLiteral("S22_dB=dB(S_2_2)");
+    }
+    if(n >= 3) {
+        nutmeg << QStringLiteral("S31_dB=dB(S_3_1)");
+    }
+
+    QString out;
+    out += QStringLiteral("<Qucs Schematic 26.1.1>\n");
+    out += QStringLiteral("<Properties>\n");
+    out += QStringLiteral("  <View=0,-120,1400,1200,0.7,0,0>\n");
+    out += QStringLiteral("  <Grid=10,10,1>\n");
+    out += QStringLiteral("  <DataSet=%1.dat>\n").arg(tbName);
+    out += QStringLiteral("  <DataDisplay=%1.dpl>\n").arg(tbName);
+    out += QStringLiteral("  <OpenDisplay=1>\n");
+    out += QStringLiteral("  <showFrame=0>\n");
+    out += QStringLiteral("  <FrameText0=%1 lookalike S-parameter TB>\n").arg(dutCell);
+    out += QStringLiteral("  <FrameText1=Drawn By: Door Assistant>\n");
+    out += QStringLiteral("  <FrameText2=Date:>\n");
+    out += QStringLiteral("  <FrameText3=Revision:>\n");
+    out += QStringLiteral("</Properties>\n");
+    out += QStringLiteral("<Symbol>\n");
+    out += QStringLiteral("</Symbol>\n");
+    out += QStringLiteral("<Components>\n");
+
+    struct PacPlace {
+        QString name;
+        int portNum = 0;
+        int pinX = 0;
+        int pinY = 0;
+        int pacX = 0;
+        int pacY = 0; // Pac origin; rotate=1 → signal pin at (pacX, pacY-30)
+        bool left = false;
+    };
+    QVector<PacPlace> pacs;
+    pacs.reserve(n);
+    int rightSlot = 0;
+    for(int i = 0; i < n; ++i) {
+        PacPlace p;
+        p.name = dutPins.at(i).name;
+        p.portNum = i + 1;
+        p.pinX = libX + int(qRound(double(dutPins.at(i).dbuX) / scale));
+        p.pinY = libY + int(qRound(double(dutPins.at(i).dbuY) / scale));
+        p.left = p.pinX <= libX;
+        if(p.left) {
+            p.pacX = p.pinX - 240;
+            p.pacY = p.pinY + 30; // signal at pinY
+        } else {
+            // Spread right-side Pacs so close Lib pins (e.g. ±2) get distinct nets.
+            p.pacX = p.pinX + 280 + rightSlot * 60;
+            p.pacY = p.pinY + 30 + rightSlot * rightPacYPitch;
+            ++rightSlot;
+        }
+        pacs.push_back(p);
+    }
+
+    for(const PacPlace &p : pacs) {
+        // Native Pac/GND for Qucs SP; ROOM canonicalize binds analogLib/commonLib symbols.
+        out += QStringLiteral(
+                   "  <Pac %1 1 %2 %3 18 -26 0 1 \"%4\" 1 \"50 Ohm\" 1 \"0 dBm\" 0 \"1 GHz\" 0 \"26.85\" 0 \"true\" 0>\n")
+                   .arg(p.name)
+                   .arg(p.pacX)
+                   .arg(p.pacY)
+                   .arg(p.portNum);
+        out += QStringLiteral("  <GND * 1 %1 %2 0 0 0 0>\n").arg(p.pacX).arg(p.pacY + 70);
+    }
+
+    out += QStringLiteral(
+               "  <Lib X1 1 %1 %2 35 -16 0 0 \"%3\" 0 \"%4\" 0>\n")
+               .arg(libX)
+               .arg(libY)
+               .arg(library, dutCell);
+    out += QStringLiteral(
+               "  <.SP SP1 1 150 60 0 61 0 0 \"lin\" 1 \"%1\" 1 \"%2\" 1 \"%3\" 1 \"no\" 0 \"1\" 0 \"2\" 0 \"no\" 0 \"no\" 0>\n")
+               .arg(f0, f1)
+               .arg(spPoints);
+
+    QString nutmegProps = QStringLiteral("\"SP1\" 1");
+    for(const QString &eq : nutmeg) {
+        nutmegProps += QStringLiteral(" \"%1\" 1").arg(eq);
+    }
+    out += QStringLiteral("  <NutmegEq NutmegEq1 1 150 520 -30 16 0 0 %1>\n").arg(nutmegProps);
+    out += QStringLiteral("</Components>\n");
+    out += QStringLiteral("<Wires>\n");
+    for(const PacPlace &p : pacs) {
+        const int sigY = p.pacY - 30; // Pac rotate=1 signal pin
+        // Short stub toward DUT, then vertical, then horizontal at pinY — avoids long
+        // signal runs at Pac height across neighboring GND pins.
+        const int stubX = p.left ? (p.pacX + doglegStub) : (p.pacX - doglegStub);
+        if(sigY == p.pinY) {
+            out += QStringLiteral("  <%1 %2 %3 %4 \"\" 0 0 0 \"\">\n")
+                       .arg(p.pacX)
+                       .arg(sigY)
+                       .arg(p.pinX)
+                       .arg(p.pinY);
+        } else {
+            out += QStringLiteral("  <%1 %2 %3 %4 \"\" 0 0 0 \"\">\n")
+                       .arg(p.pacX)
+                       .arg(sigY)
+                       .arg(stubX)
+                       .arg(sigY);
+            out += QStringLiteral("  <%1 %2 %3 %4 \"\" 0 0 0 \"\">\n")
+                       .arg(stubX)
+                       .arg(sigY)
+                       .arg(stubX)
+                       .arg(p.pinY);
+            out += QStringLiteral("  <%1 %2 %3 %4 \"\" 0 0 0 \"\">\n")
+                       .arg(stubX)
+                       .arg(p.pinY)
+                       .arg(p.pinX)
+                       .arg(p.pinY);
+        }
+        // Pac body → GND
+        out += QStringLiteral("  <%1 %2 %3 %4 \"\" 0 0 0 \"\">\n")
+                   .arg(p.pacX)
+                   .arg(p.pacY + 30)
+                   .arg(p.pacX)
+                   .arg(p.pacY + 70);
+    }
+    out += QStringLiteral("</Wires>\n");
+    // Smith charts: ngspice SP lands in the dataset as ac.s_i_j (see *.dat.ngspice).
+    // Graph names must be "ngspice/ac.s_…" — bare "S_1_1" shows <invalid>.
+    out += QStringLiteral("<Diagrams>\n");
+    out += QStringLiteral(
+        "  <Smith 80 780 380 320 3 #c0c0c0 1 00 1 0 1 1 1 0 4 1 1 0 1 1 315 0 225 1 0 0 \"\" \"\" \"\">\n");
+    out += QStringLiteral("\t<\"ngspice/ac.s_1_1\" #0000ff 1 3 0 0 0 0>\n");
+    if(n >= 2) {
+        out += QStringLiteral("\t<\"ngspice/ac.s_2_2\" #aa00aa 1 3 0 0 0 0>\n");
+    }
+    if(n >= 3) {
+        out += QStringLiteral("\t<\"ngspice/ac.s_3_3\" #00aaaa 1 3 0 0 0 0>\n");
+    }
+    out += QStringLiteral("  </Smith>\n");
+    if(n >= 2) {
+        out += QStringLiteral(
+            "  <Smith 500 780 380 320 3 #c0c0c0 1 00 1 0 1 1 1 0 4 1 1 0 1 1 315 0 225 1 0 0 \"\" \"\" \"\">\n");
+        out += QStringLiteral("\t<\"ngspice/ac.s_2_1\" #ff0000 1 3 0 0 0 0>\n");
+        out += QStringLiteral("\t<\"ngspice/ac.s_1_2\" #ff8800 1 3 0 0 0 0>\n");
+        if(n >= 3) {
+            out += QStringLiteral("\t<\"ngspice/ac.s_3_1\" #00aa00 1 3 0 0 0 0>\n");
+        }
+        out += QStringLiteral("  </Smith>\n");
+    }
+    out += QStringLiteral("</Diagrams>\n");
+    out += QStringLiteral("<Paintings>\n");
+    out += QStringLiteral(
+               "  <Text 200 20 14 #000000 0 \"DUT=%1/%2; SP=%3..%4 (ROOM schematic)\">\n")
+               .arg(library, dutCell, f0, f1);
+    out += QStringLiteral("</Paintings>\n");
+    return out;
+}
+
 } // namespace
 
 #include "about.h"
@@ -121,6 +373,7 @@ bool watchPathsEqual(const QString &left, const QString &right)
 #include "property.h"
 #include "view_tools.h"
 #include "toolmanager.h"
+#include "assistant/agentskillsdialog.h"
 #include "libfileparser.h"
 #include "projectmanager.h"
 #include "projecteditor.h"
@@ -138,6 +391,7 @@ bool watchPathsEqual(const QString &left, const QString &right)
 #ifndef LIBMAN_NO_ROOM
 #  include "database.h"
 #  include "room_json_io.h"
+#  include "qucs_importer.h"
 #endif
 
 #include <QEventLoop>
@@ -781,6 +1035,14 @@ QMap<QString, QString> MainWindow::getCurrentLibraries() const
     }
 
     return libMap;
+}
+
+/*!*******************************************************************************************************************
+ * \brief Opens the Agent Skills editor (import/export/encrypt packs for the Assistant).
+ **********************************************************************************************************************/
+void MainWindow::on_actionAgentSkills_triggered()
+{
+    AgentSkillsDialog(this).exec();
 }
 
 /*!*******************************************************************************************************************
@@ -1706,6 +1968,120 @@ QString MainWindow::getViewPath(const QString &libName,
     const QString candidate = cellDir.filePath(groupName + QLatin1Char('.') + view);
     if(QFileInfo::exists(candidate)) {
         return QDir::toNativeSeparators(candidate);
+    }
+    return QString();
+}
+
+/*!*******************************************************************************************************************
+ * \brief Resolve a usable view path for Assistant when the View pane has no selection.
+ *
+ * Prefers the currently selected view when it exists on disk; otherwise symbol → layout →
+ * emmodel → schematic → emsetup, then any registered/discovered view.
+ **********************************************************************************************************************/
+QString MainWindow::resolvePreferredViewPath(const QString &libName,
+                                             const QString &groupName,
+                                             QString *viewNameOut) const
+{
+    if(libName.isEmpty() || groupName.isEmpty()) {
+        return QString();
+    }
+
+    const QString selectedView = getCurrentViewName();
+    if(!selectedView.isEmpty()
+       && libName == getCurrentLibraryName()
+       && groupName == getCurrentGroupName()) {
+        const QString selectedPath = getViewPath(libName, groupName, selectedView);
+        if(!selectedPath.isEmpty() && QFileInfo::exists(selectedPath)) {
+            if(viewNameOut) {
+                *viewNameOut = selectedView;
+            }
+            return selectedPath;
+        }
+    }
+
+    static const QStringList kPreferred = {
+        QStringLiteral("symbol"),
+        QStringLiteral("layout"),
+        QStringLiteral("emmodel"),
+        QStringLiteral("schematic"),
+        QStringLiteral("emsetup"),
+    };
+    for(const QString &v : kPreferred) {
+        const QString p = getViewPath(libName, groupName, v);
+        if(!p.isEmpty() && QFileInfo::exists(p)) {
+            if(viewNameOut) {
+                *viewNameOut = v;
+            }
+            return p;
+        }
+    }
+
+    for(const QString &v : getCurrentViews(libName, groupName)) {
+        const QString p = getViewPath(libName, groupName, v);
+        if(!p.isEmpty() && QFileInfo::exists(p)) {
+            if(viewNameOut) {
+                *viewNameOut = v;
+            }
+            return p;
+        }
+    }
+    return QString();
+}
+
+/*!*******************************************************************************************************************
+ * \brief Absolute cell directory even when no View item is selected in the UI.
+ **********************************************************************************************************************/
+QString MainWindow::resolveCellDirectory(const QString &libName, const QString &groupName) const
+{
+    const QString viewPath = resolvePreferredViewPath(libName, groupName);
+    if(!viewPath.isEmpty()) {
+        // *.room file → parent; *.emsetup dir → parent of that folder (same absolutePath()).
+        return QDir::toNativeSeparators(QFileInfo(viewPath).absolutePath());
+    }
+
+    const QString libRoot = getLibraryPath(libName);
+    if(libRoot.isEmpty() || groupName.isEmpty()) {
+        return QString();
+    }
+    const QDir cellDir(QDir(libRoot).filePath(groupName));
+    if(cellDir.exists()) {
+        return QDir::toNativeSeparators(cellDir.absolutePath());
+    }
+    return QString();
+}
+
+/*!*******************************************************************************************************************
+ * \brief Locate emsetup model.py under the cell (nominal first, then any variant).
+ **********************************************************************************************************************/
+QString MainWindow::resolveEmSetupModelPy(const QString &libName, const QString &groupName) const
+{
+    const QString cellDir = resolveCellDirectory(libName, groupName);
+    if(cellDir.isEmpty() || groupName.isEmpty()) {
+        return QString();
+    }
+
+    const QString emRoot = emSetupDirPath(cellDir, groupName);
+    const QStringList candidates = {
+        QDir(emRoot).filePath(QStringLiteral("nominal/model.py")),
+        QDir(emRoot).filePath(QStringLiteral("model.py")),
+        QDir(cellDir).filePath(QStringLiteral("emsetup/nominal/model.py")),
+        QDir(cellDir).filePath(QStringLiteral("emsetup/model.py")),
+    };
+    for(const QString &c : candidates) {
+        if(QFileInfo::exists(c)) {
+            return QDir::toNativeSeparators(QFileInfo(c).absoluteFilePath());
+        }
+    }
+
+    QDir emDir(emRoot);
+    if(emDir.exists()) {
+        const QStringList variants = emDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for(const QString &variant : variants) {
+            const QString p = emDir.filePath(variant + QStringLiteral("/model.py"));
+            if(QFileInfo::exists(p)) {
+                return QDir::toNativeSeparators(QFileInfo(p).absoluteFilePath());
+            }
+        }
     }
     return QString();
 }
@@ -4145,23 +4521,41 @@ void MainWindow::registerAssistantMcpTools()
     m_assistantMcp->registerTool(
         QStringLiteral("get_app_state"),
         QStringLiteral(
-            "DOOR MCP tool (not Python): current library/cell/view/view_path. "
+            "DOOR MCP tool (not Python): current library/cell/view/view_path/cell_dir. "
+            "When View pane is empty but a cell is selected, DOOR still fills cell_dir, "
+            "view_path (preferred symbol/layout/…), symbol_path, and emsetup_model_py. "
             "Never write room.get_app_state() — that attribute does not exist. "
-            "Prefer LIVE SELECTION / run_python’s injected view_path. "
-            "Never open project_file with room.open — use view_path (*.room)."),
+            "Prefer LIVE SELECTION / run_python’s injected paths. "
+            "Never open project_file with room.open — use view_path / symbol_path (*.room)."),
         emptySchema(),
         [this](const QJsonObject &) {
             const QString lib = getCurrentLibraryName();
             const QString cell = getCurrentGroupName();
-            const QString view = getCurrentViewName();
-            const QString viewPath = getViewPath(lib, cell, view);
+            const QString viewUi = getCurrentViewName();
+            QString resolvedView;
+            QString viewPath = getViewPath(lib, cell, viewUi);
+            if(viewPath.isEmpty() || !QFileInfo::exists(viewPath)) {
+                viewPath = resolvePreferredViewPath(lib, cell, &resolvedView);
+            } else {
+                resolvedView = viewUi;
+            }
+            const QString cellDir = resolveCellDirectory(lib, cell);
+            const QString symbolPath = getViewPath(lib, cell, QStringLiteral("symbol"));
+            const QString emsetupModelPy = resolveEmSetupModelPy(lib, cell);
             QJsonObject out;
             out.insert(QStringLiteral("ok"), true);
             out.insert(QStringLiteral("project_file"), getCurrentProjectFile());
             out.insert(QStringLiteral("library"), lib);
             out.insert(QStringLiteral("cell"), cell);
-            out.insert(QStringLiteral("view"), view);
+            out.insert(QStringLiteral("view"), viewUi);
+            out.insert(QStringLiteral("resolved_view"), resolvedView);
             out.insert(QStringLiteral("view_path"), viewPath);
+            out.insert(QStringLiteral("cell_dir"), cellDir);
+            out.insert(QStringLiteral("symbol_path"),
+                       (symbolPath.isEmpty() || !QFileInfo::exists(symbolPath))
+                           ? QString()
+                           : QDir::toNativeSeparators(symbolPath));
+            out.insert(QStringLiteral("emsetup_model_py"), emsetupModelPy);
             out.insert(QStringLiteral("working_dir"), getCurrentWorkingDir());
             out.insert(QStringLiteral("schematic_symbol_format"),
                        m_properties->exists(QStringLiteral("SchematicSymbolFormat"))
@@ -4362,6 +4756,315 @@ void MainWindow::registerAssistantMcpTools()
         QJsonObject schema;
         schema.insert(QStringLiteral("type"), QStringLiteral("object"));
         QJsonObject props;
+        QJsonObject tbCellProp;
+        tbCellProp.insert(QStringLiteral("type"), QStringLiteral("string"));
+        tbCellProp.insert(QStringLiteral("description"),
+                          QStringLiteral("TB cell name (default: <dut_cell>_tb)"));
+        props.insert(QStringLiteral("tb_cell"), tbCellProp);
+        schema.insert(QStringLiteral("properties"), props);
+
+        m_assistantMcp->registerTool(
+            QStringLiteral("create_em_sparam_tb"),
+            QStringLiteral(
+                "PREFERRED for EM lookalike S-parameter testbench requests. "
+                "Uses the selected DUT cell: reads emsetup freqs + symbol pin geometry, "
+                "builds a ROOM *.schematic.room in-process (QucsImporter — no qucs_to_room "
+                "CLI), snaps Pac wires to Lib pins, adds Smith-chart diagrams for complex "
+                "S-params by default (not Rect/dB), registers <tb_cell>/schematic. "
+                "Do NOT invent .sch via run_python; do NOT exec model.py. "
+                "Call once with no args (or optional tb_cell)."),
+            schema,
+            [this](const QJsonObject &args) {
+#ifdef LIBMAN_NO_ROOM
+                Q_UNUSED(args);
+                return AssistantMcp::errResult(QStringLiteral("ROOM build required"));
+#else
+                const QString lib = getCurrentLibraryName();
+                const QString dutCell = getCurrentGroupName();
+                if(lib.isEmpty() || dutCell.isEmpty()) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Select a DUT library/cell first"));
+                }
+
+                const QString cellDir = resolveCellDirectory(lib, dutCell);
+                QString symbolPath = getViewPath(lib, dutCell, QStringLiteral("symbol"));
+                if(symbolPath.isEmpty() || !QFileInfo::exists(symbolPath)) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("No symbol view found for %1/%2").arg(lib, dutCell));
+                }
+                symbolPath = QDir::toNativeSeparators(symbolPath);
+
+                const QString modelPy = resolveEmSetupModelPy(lib, dutCell);
+                if(modelPy.isEmpty()) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("No emsetup model.py for %1/%2").arg(lib, dutCell));
+                }
+
+                const EmSetupFreqs freqs = parseEmSetupFreqsFromModelPy(modelPy);
+                if(!freqs.valid()) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Could not parse fstart/fstop/fstep from %1").arg(modelPy));
+                }
+
+                QString pythonExe = qEnvironmentVariable("DOOR_PYTHON").trimmed();
+                if(pythonExe.isEmpty()) {
+                    pythonExe = qEnvironmentVariable("LIBMAN_PYTHON").trimmed();
+                }
+                if(pythonExe.isEmpty()) {
+                    const QStringList candidates = {
+                        QStringLiteral("python"),
+                        QStringLiteral("python3"),
+                        QStringLiteral("python.exe"),
+                        QDir::home().filePath(
+                            QStringLiteral("AppData/Local/Programs/Python/Python311/python.exe")),
+                        QDir::home().filePath(
+                            QStringLiteral("AppData/Local/Programs/Python/Python312/python.exe")),
+                    };
+                    for(const QString &c : candidates) {
+                        if(c.contains(QLatin1Char('/')) || c.contains(QLatin1Char('\\'))) {
+                            if(QFileInfo::exists(c)) {
+                                pythonExe = c;
+                                break;
+                            }
+                        } else {
+                            pythonExe = c;
+                            break;
+                        }
+                    }
+                }
+                if(pythonExe.isEmpty()) {
+                    return AssistantMcp::errResult(QStringLiteral("Python interpreter not found"));
+                }
+
+                const QString roomPy = resolveRoomPackageDir();
+                QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+                if(!roomPy.isEmpty()) {
+                    const QString existing = env.value(QStringLiteral("PYTHONPATH"));
+                    env.insert(QStringLiteral("PYTHONPATH"),
+                               existing.isEmpty() ? roomPy
+                                                  : (roomPy + QDir::listSeparator() + existing));
+                }
+
+                auto jsonStringLiteral = [](const QString &s) {
+                    QJsonArray arr;
+                    arr.append(s);
+                    const QByteArray json = QJsonDocument(arr).toJson(QJsonDocument::Compact);
+                    return QString::fromUtf8(json.mid(1, json.size() - 2));
+                };
+                const QString pinScriptSafe =
+                    QStringLiteral(
+                        "import json,room\n"
+                        "db=room.open(%1)\n"
+                        "c=db.find_cell(%2) or db.cells()[0]\n"
+                        "cnt=c.content()\n"
+                        "print(json.dumps({\n"
+                        "  'dbu': float(cnt.dbu_per_micron()),\n"
+                        "  'pins': [{'name': p.name, 'x': int(p.x), 'y': int(p.y)}\n"
+                        "           for p in cnt.pins()],\n"
+                        "}))\n")
+                        .arg(jsonStringLiteral(symbolPath), jsonStringLiteral(dutCell));
+
+                QProcess pinProc;
+                pinProc.setProcessEnvironment(env);
+                pinProc.setProgram(pythonExe);
+                pinProc.setArguments({QStringLiteral("-c"), pinScriptSafe});
+                pinProc.setWorkingDirectory(QCoreApplication::applicationDirPath());
+                pinProc.start();
+                if(!pinProc.waitForFinished(30000)) {
+                    pinProc.kill();
+                    return AssistantMcp::errResult(QStringLiteral("Timed out reading symbol pins"));
+                }
+                if(pinProc.exitCode() != 0) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Failed reading pins: %1")
+                            .arg(QString::fromUtf8(pinProc.readAllStandardError())));
+                }
+                const QJsonObject pinObj =
+                    QJsonDocument::fromJson(pinProc.readAllStandardOutput().trimmed()).object();
+                const double symbolDbu = pinObj.value(QStringLiteral("dbu")).toDouble(1000.0);
+                QVector<EmDutPin> dutPins;
+                QStringList pinNames;
+                for(const QJsonValue &v : pinObj.value(QStringLiteral("pins")).toArray()) {
+                    const QJsonObject o = v.toObject();
+                    EmDutPin p;
+                    p.name = o.value(QStringLiteral("name")).toString().trimmed();
+                    p.dbuX = qint64(o.value(QStringLiteral("x")).toDouble());
+                    p.dbuY = qint64(o.value(QStringLiteral("y")).toDouble());
+                    if(p.name.isEmpty()) {
+                        continue;
+                    }
+                    dutPins.push_back(p);
+                    pinNames << p.name;
+                }
+                if(dutPins.isEmpty()) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Symbol has no pins: %1").arg(symbolPath));
+                }
+
+                QString tbCell = args.value(QStringLiteral("tb_cell")).toString().trimmed();
+                if(tbCell.isEmpty()) {
+                    tbCell = dutCell + QStringLiteral("_tb");
+                }
+
+                QString libRoot = getLibraryPath(lib);
+                if(libRoot.isEmpty()) {
+                    return AssistantMcp::errResult(QStringLiteral("Library root unknown"));
+                }
+                QString tbDir = QDir(libRoot).filePath(tbCell);
+                if(!(cellDir.startsWith(libRoot) && QDir(libRoot).exists()) && !cellDir.isEmpty()) {
+                    tbDir = QDir(QFileInfo(cellDir).absolutePath()).filePath(tbCell);
+                }
+                if(!QDir().mkpath(tbDir)) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Cannot create TB dir: %1").arg(tbDir));
+                }
+
+                const QString schPath =
+                    QDir::toNativeSeparators(QDir(tbDir).filePath(tbCell + QStringLiteral(".sch")));
+                const QString roomPath = QDir::toNativeSeparators(
+                    QDir(tbDir).filePath(tbCell + QStringLiteral(".schematic.room")));
+                const QString schText = buildEmLookalikeQucsSch(
+                    lib, dutCell, dutPins, symbolDbu, freqs, tbCell);
+                {
+                    QFile schFile(schPath);
+                    if(!schFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+                        return AssistantMcp::errResult(
+                            QStringLiteral("Cannot write %1").arg(schPath));
+                    }
+                    schFile.write(schText.toUtf8());
+                }
+
+                // Prefer analogLib / commonLib symbol cores when attached to the project
+                // (Pac/GND stay native Qucs types for SP; ROOM binds core.primitive).
+                {
+                    QStringList primLibs;
+                    const auto addPrimCell = [this, &primLibs](const QString &libName,
+                                                              const QString &cellName) {
+                        const QString root = getLibraryPath(libName);
+                        if(root.isEmpty()) {
+                            return;
+                        }
+                        const QString roomFile = QDir(root).filePath(
+                            cellName + QLatin1Char('/') + cellName + QStringLiteral(".symbol.room"));
+                        if(QFileInfo::exists(roomFile)) {
+                            primLibs << QDir::toNativeSeparators(roomFile);
+                        }
+                    };
+                    addPrimCell(QStringLiteral("analogLib"), QStringLiteral("Pac"));
+                    addPrimCell(QStringLiteral("analogLib"), QStringLiteral("GND"));
+                    addPrimCell(QStringLiteral("commonLib"), QStringLiteral("gnd"));
+                    if(!primLibs.isEmpty()) {
+                        qputenv("CORE_PRIMITIVE_LIBS",
+                                primLibs.join(QDir::listSeparator()).toUtf8());
+                    }
+                }
+
+                // In-process ROOM build (same as qucs_to_room, no external CLI).
+                try {
+                    room::QucsImporter::Options opt;
+                    opt.libName = lib.toStdString();
+                    opt.cellName = tbCell.toStdString();
+                    room::QucsImporter importer(opt);
+                    room::Database db =
+                        importer.importText(schText.toStdString(), tbCell.toStdString());
+                    db.saveToFile(roomPath.toStdString(), room::ViewType::Schematic);
+                } catch(const std::exception &ex) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("ROOM import/save failed: %1").arg(QString::fromUtf8(ex.what())));
+                }
+                if(!QFileInfo::exists(roomPath)) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Failed to write %1").arg(roomPath));
+                }
+
+                if(!registerCellViewAtPath(lib, tbCell, QStringLiteral("schematic"), roomPath)) {
+                    return AssistantMcp::errResult(
+                        QStringLiteral("Created %1 but failed to register schematic").arg(roomPath));
+                }
+
+                appendPythonLog(QStringLiteral("# create_em_sparam_tb (ROOM in-process)"));
+                {
+                    auto pyLit = [](const QString &s) {
+                        QJsonArray arr;
+                        arr.append(s);
+                        const QByteArray json = QJsonDocument(arr).toJson(QJsonDocument::Compact);
+                        return QString::fromUtf8(json.mid(1, json.size() - 2));
+                    };
+                    QString schForPy = schText;
+                    schForPy.replace(QStringLiteral("'''"), QStringLiteral("\\'\\'\\'"));
+                    const QString codeHead =
+                        QStringLiteral(
+                            "from pathlib import Path\n"
+                            "import room\n"
+                            "\n"
+                            "library = %1\n"
+                            "dut_cell = %2\n"
+                            "tb_cell = %3\n"
+                            "emsetup_model_py = %4\n"
+                            "symbol_path = %5\n"
+                            "sch_path = %6\n"
+                            "room_path = %7\n"
+                            "\n"
+                            "freqs = {}\n"
+                            "for line in Path(emsetup_model_py).read_text(\n"
+                            "        encoding='utf-8', errors='replace').splitlines():\n"
+                            "    s = line.strip()\n"
+                            "    for key in ('fstart', 'fstop', 'fstep'):\n"
+                            "        if key in s and '=' in s:\n"
+                            "            try:\n"
+                            "                freqs[key] = float(s.split('=', 1)[1].strip())\n"
+                            "            except Exception:\n"
+                            "                pass\n"
+                            "print('freqs', freqs)\n"
+                            "\n"
+                            "sym = room.open(symbol_path)\n"
+                            "sc = sym.find_cell(dut_cell) or sym.cells()[0]\n"
+                            "pins = [(p.name, p.x, p.y) for p in sc.content().pins()]\n"
+                            "print('pins', pins)\n"
+                            "\n"
+                            "# Build Qucs text then import to ROOM (Door does this in-process).\n"
+                            "sch_text = '''")
+                            .arg(pyLit(lib), pyLit(dutCell), pyLit(tbCell), pyLit(modelPy),
+                                 pyLit(symbolPath), pyLit(schPath), pyLit(roomPath));
+                    const QString codeTail = QStringLiteral(
+                        "'''\n"
+                        "Path(sch_path).parent.mkdir(parents=True, exist_ok=True)\n"
+                        "Path(sch_path).write_text(sch_text, encoding='utf-8')\n"
+                        "tb = room.Database.from_qucs(sch_path)\n"
+                        "tb.save(room_path)\n"
+                        "\n"
+                        "opened = room.open(room_path)\n"
+                        "tbc = opened.find_cell(tb_cell) or opened.cells()[0]\n"
+                        "for inst in tbc.content().instances():\n"
+                        "    print(inst.name, inst.cell_name, inst.x, inst.y)\n"
+                        "print('wires', len([s for s in tbc.content().shapes()]))\n");
+                    echoPythonCode(codeHead + QLatin1Char('\n') + schForPy + codeTail);
+                }
+
+                QJsonObject out;
+                out.insert(QStringLiteral("ok"), true);
+                out.insert(QStringLiteral("library"), lib);
+                out.insert(QStringLiteral("dut_cell"), dutCell);
+                out.insert(QStringLiteral("tb_cell"), tbCell);
+                out.insert(QStringLiteral("sch_path"), schPath);
+                out.insert(QStringLiteral("schematic_room"), roomPath);
+                out.insert(QStringLiteral("pins"), QJsonArray::fromStringList(pinNames));
+                out.insert(QStringLiteral("fstart"), freqs.fstart);
+                out.insert(QStringLiteral("fstop"), freqs.fstop);
+                out.insert(QStringLiteral("fstep"), freqs.fstep);
+                out.insert(QStringLiteral("note"),
+                           QStringLiteral(
+                               "ROOM schematic registered (in-process). Short chat ack; "
+                               "details in Messages."));
+                return out;
+#endif
+            });
+    }
+
+    {
+        QJsonObject schema;
+        schema.insert(QStringLiteral("type"), QStringLiteral("object"));
+        QJsonObject props;
         const auto prop = [&props](const char *name, const char *type, const char *description) {
             QJsonObject p;
             p.insert(QStringLiteral("type"), QLatin1String(type));
@@ -4482,8 +5185,12 @@ void MainWindow::registerAssistantMcpTools()
             QStringLiteral("run_python"),
             QStringLiteral(
                 "Run Python in DOOR Command Line (ROOM preloaded). "
-                "DOOR injects view_path/library/cell/view from the current selection — "
+                "DOOR injects view_path/library/cell/view/cell_dir/symbol_path/"
+                "emsetup_model_py (absolute) from the current selection — even if only "
+                "library+cell are selected. Do NOT reassign those names to relative paths. "
                 "do NOT call room.get_app_state (it does not exist). "
+                "room.open rejects an empty path — uses symbol_path fallback when injected. "
+                "For emsetup freqs, open emsetup_model_py (text; no room.open). "
                 "Code and stdout/stderr appear only in Messages. "
                 "Use print(...) for results. Returns ok/error only — not the printed data."),
             schema,
@@ -4504,10 +5211,25 @@ void MainWindow::registerAssistantMcpTools()
                 }
 
                 // Fresh selection for this exec — agents often invent room.get_app_state().
+                // Resolve cell_dir / view_path even when only library+cell are selected.
                 const QString lib = getCurrentLibraryName();
                 const QString cell = getCurrentGroupName();
-                const QString view = getCurrentViewName();
-                const QString viewPath = getViewPath(lib, cell, view);
+                const QString viewUi = getCurrentViewName();
+                QString resolvedView;
+                QString viewPath = getViewPath(lib, cell, viewUi);
+                if(viewPath.isEmpty() || !QFileInfo::exists(viewPath)) {
+                    viewPath = resolvePreferredViewPath(lib, cell, &resolvedView);
+                } else {
+                    resolvedView = viewUi;
+                }
+                const QString cellDir = resolveCellDirectory(lib, cell);
+                QString symbolPath = getViewPath(lib, cell, QStringLiteral("symbol"));
+                if(symbolPath.isEmpty() || !QFileInfo::exists(symbolPath)) {
+                    symbolPath.clear();
+                } else {
+                    symbolPath = QDir::toNativeSeparators(symbolPath);
+                }
+                const QString emsetupModelPy = resolveEmSetupModelPy(lib, cell);
                 const QString pdkRoot = resolvePdkRoot();
                 const QString pdk = resolvePdkName();
                 const QString pdkPath = resolvePdkPath();
@@ -4519,23 +5241,70 @@ void MainWindow::registerAssistantMcpTools()
                 };
                 // Bind selection + PDK vars and a compatibility room.get_app_state() shim
                 // (agents invent that name; real get_app_state is a DOOR MCP tool).
-                const QString preamble =
+                // Also wrap room.open so empty view_path cannot hard-crash Messages loops.
+                // Freeze injected paths after user code cannot clobber via relative reassignment
+                // by keeping _door_* copies for get_app_state; agent still can rebind names —
+                // prompt forbids that, and emsetup_model_py is absolute.
+                // QString::arg supports at most %1..%9 per call — chain the rest.
+                QString preamble =
                     QStringLiteral(
                         "view_path = %1\n"
                         "library = %2\n"
                         "cell = %3\n"
                         "view = %4\n"
-                        "pdk_root = %5\n"
-                        "pdk = %6\n"
-                        "pdk_path = %7\n"
+                        "resolved_view = %5\n"
+                        "cell_dir = %6\n"
+                        "symbol_path = %7\n"
+                        "emsetup_model_py = %8\n"
+                        "pdk_root = %9\n")
+                        .arg(pyStr(viewPath), pyStr(lib), pyStr(cell), pyStr(viewUi),
+                             pyStr(resolvedView), pyStr(cellDir), pyStr(symbolPath),
+                             pyStr(emsetupModelPy), pyStr(pdkRoot));
+                preamble +=
+                    QStringLiteral(
+                        "pdk = %1\n"
+                        "pdk_path = %2\n"
+                        "_door_view_path = view_path\n"
+                        "_door_cell_dir = cell_dir\n"
+                        "_door_symbol_path = symbol_path\n"
+                        "_door_emsetup_model_py = emsetup_model_py\n"
+                        "def _door_parse_em_freqs(path=None):\n"
+                        "    from pathlib import Path\n"
+                        "    p = Path(path or _door_emsetup_model_py)\n"
+                        "    out = {}\n"
+                        "    for line in p.read_text(encoding='utf-8', errors='replace').splitlines():\n"
+                        "        s = line.strip()\n"
+                        "        for key in ('fstart', 'fstop', 'fstep'):\n"
+                        "            if key in s and '=' in s:\n"
+                        "                try:\n"
+                        "                    out[key] = float(s.split('=', 1)[1].strip())\n"
+                        "                except Exception:\n"
+                        "                    pass\n"
+                        "    return out\n"
                         "import room as _door_room\n"
                         "def _door_get_app_state():\n"
                         "    return {'library': library, 'cell': cell, 'view': view, "
-                        "'view_path': view_path, 'pdk_root': pdk_root, 'pdk': pdk, "
-                        "'pdk_path': pdk_path}\n"
-                        "_door_room.get_app_state = _door_get_app_state\n")
-                        .arg(pyStr(viewPath), pyStr(lib), pyStr(cell), pyStr(view),
-                             pyStr(pdkRoot), pyStr(pdk), pyStr(pdkPath));
+                        "'resolved_view': resolved_view, 'view_path': _door_view_path, "
+                        "'cell_dir': _door_cell_dir, 'symbol_path': _door_symbol_path, "
+                        "'emsetup_model_py': _door_emsetup_model_py, "
+                        "'pdk_root': pdk_root, 'pdk': pdk, 'pdk_path': pdk_path}\n"
+                        "_door_room.get_app_state = _door_get_app_state\n"
+                        // Keep real open across repeated run_python preambles (else RecursionError).
+                        "_door_room_open = getattr(_door_room, '_door_orig_open', None)\n"
+                        "if _door_room_open is None:\n"
+                        "    _door_room_open = _door_room.open\n"
+                        "    _door_room._door_orig_open = _door_room_open\n"
+                        "def _door_safe_open(path, *a, **k):\n"
+                        "    p = '' if path is None else str(path).strip()\n"
+                        "    if not p:\n"
+                        "        p = (_door_symbol_path or _door_view_path or '').strip()\n"
+                        "    if not p:\n"
+                        "        raise RuntimeError(\n"
+                        "            'room.open: view_path is empty — select a *.room view '\n"
+                        "            '(symbol/layout/emmodel) or pass an absolute *.room path')\n"
+                        "    return _door_room._door_orig_open(p, *a, **k)\n"
+                        "_door_room.open = _door_safe_open\n")
+                        .arg(pyStr(pdk), pyStr(pdkPath));
                 const QString fullCode = preamble + code;
 
                 // Echo like Virtuoso CIW / Command Line (user code only; skip injected prelude).

@@ -141,7 +141,12 @@ QString AssistantChatPanel::tipsText()
         "\n"
         "With LLM (Settings → Tools → Assistant): ask e.g.\n"
         "“list cell names in C:\\path\\chip.room” — code appears in Messages,\n"
-        "results come from the ROOM Python API.");
+        "results come from the ROOM Python API.\n"
+        "\n"
+        "EM S-param TB: ask to create an S-param TB for the selected lookalike;\n"
+        "Assistant should call create_em_sparam_tb (freqs from emsetup, Pac+Lib,\n"
+        "Smith charts by default).\n"
+        "Never invent em.lookalike as a cell name.");
 }
 
 /*!*******************************************************************************************************************
