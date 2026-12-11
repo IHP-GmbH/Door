@@ -234,8 +234,9 @@ win32 {
     QMAKE_POST_LINK += $$quote(cmd //c if not exist $$shell_path($$CONSOLE_DST/python) mkdir $$shell_path($$CONSOLE_DST/python))$$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$shell_path($$LIBMAN_ROOT/python/door_console.py) $$shell_path($$CONSOLE_DST/python/door_console.py))$$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$shell_path($$LIBMAN_ROOT/python/libman_console.py) $$shell_path($$CONSOLE_DST/python/libman_console.py))$$escape_expand(\\n\\t)
-    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$shell_path($$CONSOLE_DST/agent-skills) mkdir $$shell_path($$CONSOLE_DST/agent-skills))$$escape_expand(\\n\\t)
-    QMAKE_POST_LINK += $$quote(cmd //c xcopy /E /I /Y $$shell_path($$LIBMAN_ROOT/resources/agent-skills) $$shell_path($$CONSOLE_DST/agent-skills))$$escape_expand(\\n\\t)
+    # Use native Windows paths — shell_path(/D/...) breaks xcopy (/D is a switch).
+    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$system_path($$CONSOLE_DST/agent-skills)\\ mkdir $$system_path($$CONSOLE_DST/agent-skills)\\)$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c xcopy /E /I /Y $$system_path($$LIBMAN_ROOT/resources/agent-skills)\\* $$system_path($$CONSOLE_DST/agent-skills)\\)$$escape_expand(\\n\\t)
 } else {
     QMAKE_POST_LINK += $$quote(mkdir -p $$shell_path($$CONSOLE_DST/python) && cp -f $$shell_path($$LIBMAN_ROOT/python/door_console.py) $$shell_path($$CONSOLE_DST/python/door_console.py) && cp -f $$shell_path($$LIBMAN_ROOT/python/libman_console.py) $$shell_path($$CONSOLE_DST/python/libman_console.py))$$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$quote(mkdir -p $$shell_path($$CONSOLE_DST/agent-skills) && cp -a $$shell_path($$LIBMAN_ROOT/resources/agent-skills)/. $$shell_path($$CONSOLE_DST/agent-skills)/)$$escape_expand(\\n\\t)

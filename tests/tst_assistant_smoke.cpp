@@ -240,11 +240,30 @@ void AssistantSmokeTest::systemPromptEmLookalikeRules()
  **********************************************************************************************************************/
 void AssistantSmokeTest::agentSkillsStoreAndPrompt()
 {
-    // Resolve repo seed from this source file (works in local + CI trees).
-    const QString srcDir = QFileInfo(QStringLiteral(__FILE__)).absolutePath();
-    const QString foundSeed = QDir(srcDir).absoluteFilePath(
-        QStringLiteral("../resources/agent-skills/em-sparam-tb.door-skill.json"));
-    QVERIFY2(QFile::exists(foundSeed), qPrintable(foundSeed));
+    // Resolve repo seed by walking up from this source / cwd (CI may use relative __FILE__).
+    QString foundSeed;
+    QDir walk(QFileInfo(QString::fromUtf8(__FILE__)).absolutePath());
+    for (int i = 0; i < 6 && foundSeed.isEmpty(); ++i) {
+        const QString cand = QDir::cleanPath(
+            walk.filePath(QStringLiteral("resources/agent-skills/em-sparam-tb.door-skill.json")));
+        if (QFileInfo::exists(cand))
+            foundSeed = cand;
+        else if (!walk.cdUp())
+            break;
+    }
+    if (foundSeed.isEmpty()) {
+        QDir cwdWalk(QDir::current());
+        for (int i = 0; i < 6 && foundSeed.isEmpty(); ++i) {
+            const QString cand = QDir::cleanPath(
+                cwdWalk.filePath(QStringLiteral("resources/agent-skills/em-sparam-tb.door-skill.json")));
+            if (QFileInfo::exists(cand))
+                foundSeed = cand;
+            else if (!cwdWalk.cdUp())
+                break;
+        }
+    }
+    QVERIFY2(!foundSeed.isEmpty(),
+             "resources/agent-skills/em-sparam-tb.door-skill.json not found from __FILE__ or cwd");
 
     QFile seedFile(foundSeed);
     QVERIFY(seedFile.open(QIODevice::ReadOnly));
