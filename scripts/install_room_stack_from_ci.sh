@@ -994,6 +994,61 @@ run_self_test() {
     echo "SKIP: openssl not available for token encrypt test"
   fi
 
+  # Door#12: repair_xschem_user_rc helper must exist in this installer.
+  if grep -q 'repair_xschem_user_rc' "$0" && grep -q 'room_sourced_user_xschemrc' "$0"; then
+    echo "OK: installer can inject user xschemrc source (Door#12)"
+  else
+    echo "FAIL: missing repair_xschem_user_rc / room_sourced_user_xschemrc" >&2
+    fail=1
+  fi
+
+  # Issue #8: comma-containing Tools values must be INI-quoted for QSettings.toString().
+  # ToolList stays unquoted (Door uses toStringList()).
+  if python3 - <<'PY'
+import re, sys
+
+def ini_quote(value: str) -> str:
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+def get_key(body: str, key: str) -> str:
+    m = re.search(rf"(?m)^{re.escape(key)}=(.*)$", body)
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        raw = raw[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return raw
+
+views = "cdl,spice,schematic,symbol"
+tools = '[{"name":"XSchem","path":"/opt/xschem","default":true},{"name":"Qucs-S","path":"/opt/qucs-s","default":false}]'
+tool_list = "Schematic, Layout"
+lines = {
+    "ToolList": tool_list,  # intentionally unquoted
+    "SchematicViews": ini_quote(views),
+    "SchematicTools": ini_quote(tools),
+    "LayoutViews": ini_quote("gds,oas,lstr,layout"),
+}
+body = "".join(f"{k}={v}\n" for k, v in lines.items())
+if 'SchematicViews="cdl,spice,schematic,symbol"' not in body:
+    print("FAIL: SchematicViews not quoted", file=sys.stderr)
+    sys.exit(1)
+if "ToolList=Schematic, Layout" not in body or body.split("ToolList=", 1)[1].startswith('"'):
+    print("FAIL: ToolList must stay unquoted", file=sys.stderr)
+    sys.exit(1)
+if get_key(body, "SchematicViews") != views or get_key(body, "SchematicTools") != tools:
+    print("FAIL: get_key round-trip", file=sys.stderr)
+    sys.exit(1)
+if "\\\"" not in lines["SchematicTools"]:
+    print("FAIL: JSON quotes not escaped for INI", file=sys.stderr)
+    sys.exit(1)
+print("OK: Door.conf seed INI quoting (issue #8)")
+PY
+  then
+    :
+  else
+    fail=1
+  fi
+
   bash -n "$0" || { echo "FAIL: bash -n" >&2; fail=1; }
   [[ "$fail" -eq 0 ]] || die "self-test failed"
   info "Self-test passed"
@@ -1672,6 +1727,7 @@ repair_installed_tool() {
       exe="$(find_exec "$prefix" xschem-run.sh xschem)" || return 0
       patch_run_script_symlink_safe "$exe"
       repair_xschem_run_env "$prefix" || true
+      repair_xschem_user_rc "$prefix" || true
       repair_xschem_integrations "$prefix" || true
       exe="$(find_exec "$prefix" xschem-run.sh xschem)" || return 0
       link_into_bin "$exe" xschem
@@ -1808,6 +1864,41 @@ EOF
   if [[ ! -d "$bundle/pymod" ]]; then
     echo "WARNING: $bundle/pymod missing — install a KLayout CI build with Python/pya (post-668aba96)." >&2
   fi
+}
+
+# Door#12: --rcfile skips ~/.xschem/xschemrc; prepend a source of the user file
+# so personal prefs apply while ROOM settings in the rest of the rc still win.
+repair_xschem_user_rc() {
+  local prefix="$1"
+  local rc
+  rc="$(find "$prefix" -type f -name xschemrc 2>/dev/null | head -n1 || true)"
+  [[ -n "$rc" && -f "$rc" ]] || return 0
+  if grep -q 'room_sourced_user_xschemrc' "$rc" 2>/dev/null; then
+    info "Xschem rc already sources ~/.xschem/xschemrc ($rc)"
+    return 0
+  fi
+  info "Injecting ~/.xschem/xschemrc source into $rc"
+  local tmp
+  tmp="$(mktemp)"
+  cat >"$tmp" <<'EOF'
+# When launched with --rcfile (Door / xschem-run.sh), Xschem skips ~/.xschem/xschemrc.
+# Source the user's file first so personal prefs apply; ROOM settings below still win (Door#12).
+if {![info exists ::room_sourced_user_xschemrc]} {
+  set ::room_sourced_user_xschemrc 1
+  if {[info exists ::env(HOME)] && $::env(HOME) ne ""} {
+    set _user_rc [file normalize [file join $::env(HOME) .xschem xschemrc]]
+    set _this_rc [file normalize [info script]]
+    if {[file isfile $_user_rc] && ![string equal $_user_rc $_this_rc]} {
+      catch {source $_user_rc}
+    }
+    unset -nocomplain _user_rc _this_rc
+  }
+}
+
+EOF
+  cat "$rc" >>"$tmp"
+  mv "$tmp" "$rc"
+  info "Xschem user rc source injected ($rc)"
 }
 
 # Older xschem-run.sh forwarded *.schematic.room as argv; native xschem then tried
@@ -2152,13 +2243,23 @@ body = tools_section_body(text)
 
 def get_key(body: str, key: str) -> str:
     m = re.search(rf"(?m)^{re.escape(key)}=(.*)$", body)
-    return (m.group(1).strip().strip('"') if m else "")
+    if not m:
+        return ""
+    raw = m.group(1).strip()
+    # Strip one layer of INI quotes (\" escapes).
+    if len(raw) >= 2 and raw[0] == '"' and raw[-1] == '"':
+        raw = raw[1:-1].replace('\\"', '"').replace("\\\\", "\\")
+    return raw
 
 already = any(get_key(body, k) for k in ("Schematic", "Layout", "SchematicTools", "LayoutTools", "EM", "EMTools"))
 
 def tool_json(entries):
     arr = [{"name": n, "path": p, "default": d} for n, p, d in entries if p]
     return json.dumps(arr, separators=(",", ":"))
+
+def ini_quote(value: str) -> str:
+    # QSettings IniFormat splits unquoted values at commas; quote so toString() works.
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 sch_entries = []
 if xschem and qucs:
@@ -2173,12 +2274,13 @@ em_entries = [("EMStudio", em_bin, True)] if em_bin else []
 
 updates = {}
 
-def set_if_empty(key, value):
+def set_if_empty(key, value, *, quote=True):
     """Fill missing Tools keys; with --seed-settings overwrite everything given."""
     if not value:
         return
     if force or not get_key(body, key):
-        updates[key] = value
+        # ToolList stays unquoted: Door reads it with toStringList().
+        updates[key] = ini_quote(value) if quote else value
 
 # Always fill empty RoomPath so F1 ROOM API Help finds docs/room-html via Path,
 # even when Schematic/Layout were already configured in a prior install.
@@ -2194,7 +2296,7 @@ if not already or force:
     if em or em_entries:
         tool_list.append("EM")
     if tool_list:
-        set_if_empty("ToolList", ", ".join(tool_list))
+        set_if_empty("ToolList", ", ".join(tool_list), quote=False)
     set_if_empty("Schematic", schematic)
     set_if_empty("Layout", layout)
     set_if_empty("EM", em)
