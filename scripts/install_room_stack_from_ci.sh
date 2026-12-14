@@ -1002,6 +1002,14 @@ run_self_test() {
     fail=1
   fi
 
+  # Door#9: klayout-run must set KLAYOUT_PYTHONHOME when python/ is present.
+  if grep -q 'KLAYOUT_PYTHONHOME' "$0" && grep -q 'Door#9' "$0"; then
+    echo "OK: installer wires KLAYOUT_PYTHONHOME / Door#9 warning"
+  else
+    echo "FAIL: missing KLAYOUT_PYTHONHOME repair for Door#9" >&2
+    fail=1
+  fi
+
   # Issue #8: comma-containing Tools values must be INI-quoted for QSettings.toString().
   # ToolList stays unquoted (Door uses toStringList()).
   if python3 - <<'PY'
@@ -1826,8 +1834,8 @@ EOF
   info "Qucs launcher repaired ($bundle/qucs-s-run.sh)"
 }
 
-# Ensure klayout-run.sh puts bundle root + pymod on the search paths so mroom
-# (libklayout_*.so next to the binary) and `import pya` work after Actions zip extract.
+# Ensure klayout-run.sh puts bundle root + pymod + optional PYTHONHOME on the
+# search paths so mroom / `import pya` / scripts work after Actions zip extract.
 repair_klayout_run_env() {
   local prefix="$1"
   local run_sh bundle
@@ -1836,13 +1844,12 @@ repair_klayout_run_env() {
   bundle="$(cd "$(dirname "$run_sh")" && pwd)"
 
   if grep -q 'PYTHONPATH=.*pymod' "$run_sh" 2>/dev/null \
-      && grep -q 'LD_LIBRARY_PATH="$DIR:$DIR/lib' "$run_sh" 2>/dev/null; then
+      && grep -q 'LD_LIBRARY_PATH="$DIR:$DIR/lib' "$run_sh" 2>/dev/null \
+      && grep -q 'KLAYOUT_PYTHONHOME' "$run_sh" 2>/dev/null; then
     info "KLayout launcher env OK ($run_sh)"
-    return 0
-  fi
-
-  info "Repairing KLayout launcher env in $run_sh"
-  cat >"$run_sh" <<'EOF'
+  else
+    info "Repairing KLayout launcher env in $run_sh"
+    cat >"$run_sh" <<'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 _src="${BASH_SOURCE[0]}"
@@ -1854,15 +1861,44 @@ done
 DIR="$(cd -P "$(dirname "$_src")" && pwd)"
 export LD_LIBRARY_PATH="$DIR:$DIR/lib:$DIR/db_plugins:$DIR/lay_plugins${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 export QT_PLUGIN_PATH="$DIR/plugins${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
+# Bundled CPython stdlib (Door#9 — host Python version may differ).
+if [[ -d "$DIR/python" ]]; then
+  export KLAYOUT_PYTHONHOME="$DIR/python"
+fi
 if [[ -d "$DIR/pymod" ]]; then
   export PYTHONPATH="$DIR/pymod${PYTHONPATH:+:$PYTHONPATH}"
 fi
 cd "$DIR"
 exec "$DIR/klayout" "$@"
 EOF
-  chmod +x "$run_sh"
+    chmod +x "$run_sh"
+  fi
+
   if [[ ! -d "$bundle/pymod" ]]; then
     echo "WARNING: $bundle/pymod missing — install a KLayout CI build with Python/pya (post-668aba96)." >&2
+  fi
+  if [[ ! -d "$bundle/python" ]] || ! compgen -G "$bundle/python/lib/python"/[0-9]*.[0-9]*/encodings >/dev/null; then
+    echo "WARNING: $bundle/python stdlib missing — KLayout scripts need a rebuild that ships PYTHONHOME (Door#9)." >&2
+    echo "WARNING: On Ubuntu 26.04+, reinstall klayout from a post-fix CI artifact, or install python3.12 matching the bundle." >&2
+  else
+    # One-line script check so a bad host Python fails loudly at install time.
+    local smoke err
+    smoke="$(mktemp --suffix=.py)"
+    err="$(mktemp)"
+    printf 'print(1)\n' >"$smoke"
+    if ! "$run_sh" -b -r "$smoke" >/dev/null 2>"$err"; then
+      if grep -qiE 'encodings|PYTHONHOME|Fatal Python error' "$err"; then
+        echo "WARNING: KLayout cannot run Python scripts (stdlib/PYTHONHOME)." >&2
+        echo "WARNING: Reinstall klayout from a CI build that bundles python/ (Door#9)." >&2
+        head -n 8 "$err" >&2 || true
+      else
+        echo "WARNING: KLayout -b smoke failed (may be display/Qt); see:" >&2
+        head -n 8 "$err" >&2 || true
+      fi
+    else
+      info "KLayout Python smoke OK ($run_sh -b)"
+    fi
+    rm -f "$smoke" "$err"
   fi
 }
 
