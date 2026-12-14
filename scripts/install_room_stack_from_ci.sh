@@ -1001,6 +1001,12 @@ run_self_test() {
     echo "FAIL: missing repair_xschem_user_rc / room_sourced_user_xschemrc" >&2
     fail=1
   fi
+  if grep -q 'repair_xschem_payload_var' "$0"; then
+    echo "OK: installer repairs truncated room_payload_dir in xschemrc"
+  else
+    echo "FAIL: missing repair_xschem_payload_var" >&2
+    fail=1
+  fi
 
   # Door#9: klayout-run must set KLAYOUT_PYTHONHOME when python/ is present.
   if grep -q 'KLAYOUT_PYTHONHOME' "$0" && grep -q 'Door#9' "$0"; then
@@ -1915,6 +1921,26 @@ EOF
   fi
 }
 
+# Fix truncated $::room_payload_di → $::room_payload_dir (Tcl_AppInit abort).
+repair_xschem_payload_var() {
+  local prefix="$1"
+  local rc
+  rc="$(find "$prefix" -type f -name xschemrc 2>/dev/null | head -n1 || true)"
+  [[ -n "$rc" && -f "$rc" ]] || return 0
+  if grep -E '\$::room_payload_di([^r]|$)' "$rc" >/dev/null 2>&1; then
+    info "Fixing truncated \$::room_payload_di in $rc"
+    python3 - "$rc" <<'PY'
+import pathlib, re, sys
+path = pathlib.Path(sys.argv[1])
+text = path.read_text(encoding="utf-8", errors="replace")
+fixed = re.sub(r"\$::room_payload_di(?![A-Za-z0-9_])", r"$::room_payload_dir", text)
+path.write_text(fixed, encoding="utf-8")
+PY
+  else
+    info "Xschem rc room_payload_dir OK ($rc)"
+  fi
+}
+
 # Door#12: --rcfile skips ~/.xschem/xschemrc; prepend a source of the user file
 # so personal prefs apply while ROOM settings in the rest of the rc still win.
 repair_xschem_user_rc() {
@@ -1922,6 +1948,7 @@ repair_xschem_user_rc() {
   local rc
   rc="$(find "$prefix" -type f -name xschemrc 2>/dev/null | head -n1 || true)"
   [[ -n "$rc" && -f "$rc" ]] || return 0
+  repair_xschem_payload_var "$prefix" || true
   if grep -q 'room_sourced_user_xschemrc' "$rc" 2>/dev/null; then
     info "Xschem rc already sources ~/.xschem/xschemrc ($rc)"
     return 0
