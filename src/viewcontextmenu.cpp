@@ -2706,6 +2706,7 @@ void MainWindow::runXorWithSelectedLayout()
                   klayoutPath),
          false);
 
+    m_klayoutTools.setLaunchPdk(resolvePdkRoot(), resolvePdkName());
     m_klayoutTools.startXorProcess(program,
                                    args,
                                    scriptPath,

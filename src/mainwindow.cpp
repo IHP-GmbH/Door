@@ -1634,6 +1634,7 @@ void MainWindow::onLogAnchorClicked(const QUrl &url)
  **********************************************************************************************************************/
 void MainWindow::openLayoutFileInKLayout(const QString &layoutPath, const QString &cellName)
 {
+    m_klayoutTools.setLaunchPdk(resolvePdkRoot(), resolvePdkName());
     m_klayoutTools.openLayoutFile(getToolByView(QStringLiteral("gds")), layoutPath, cellName, m_currentProjFile);
 }
 
@@ -1644,6 +1645,7 @@ bool MainWindow::isKLayoutServerRunning() const
 
 bool MainWindow::ensureKLayoutServerRunning(const QString &tool)
 {
+    m_klayoutTools.setLaunchPdk(resolvePdkRoot(), resolvePdkName());
     return m_klayoutTools.ensureServerRunning(tool, m_currentProjFile);
 }
 

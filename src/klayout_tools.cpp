@@ -326,7 +326,9 @@ QString klayoutAliveFilePath(const QString &cmdFile)
 
 QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &parent,
                                                     const QString &toolProgram,
-                                                    const QString &projectFile)
+                                                    const QString &projectFile,
+                                                    const QString &pdkRoot = QString(),
+                                                    const QString &pdkName = QString())
 {
     QProcessEnvironment env;
 
@@ -355,6 +357,12 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         "XDG_DATA_DIRS",
         "XDG_CONFIG_HOME",
         "QT_QPA_PLATFORM",
+        // Door#11: user/session PDK + KLayout config (same as a terminal-started KLayout).
+        // PDK_ROOT/PDK may be overridden below when the Door project has a loaded PDK.
+        "KLAYOUT_HOME",
+        "KLAYOUT_PATH",
+        "PDK_ROOT",
+        "PDK",
         // Do NOT passthrough PYTHONPATH / LD_LIBRARY_PATH: Door's own run wrapper puts
         // door/dist-bundle Qt (+ python) on those paths; inheriting them makes KLayout load
         // Door's libQt5Core and die with Qt_5.15*_PRIVATE_API mismatches vs /usr/lib64.
@@ -439,6 +447,14 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
     // the project path makes KLayout try to parse Door syntax (pdk(...)) and can break -rr startup.
     Q_UNUSED(projectFile);
 
+    // Project PDK wins over shell passthrough so plugins/scripts match Door's bound tech.
+    if(!pdkRoot.isEmpty()) {
+        env.insert(QStringLiteral("PDK_ROOT"), QDir::toNativeSeparators(pdkRoot));
+    }
+    if(!pdkName.isEmpty()) {
+        env.insert(QStringLiteral("PDK"), pdkName);
+    }
+
     return env;
 }
 
@@ -491,6 +507,12 @@ qint64 readKLayoutAlivePid(const QString &aliveFile)
 KLayoutTools::KLayoutTools(QObject *parent)
     : QObject(parent)
 {
+}
+
+void KLayoutTools::setLaunchPdk(const QString &pdkRoot, const QString &pdkName)
+{
+    m_launchPdkRoot = pdkRoot.trimmed();
+    m_launchPdkName = pdkName.trimmed();
 }
 
 /*!*******************************************************************************************************************
@@ -693,7 +715,9 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
     const QProcessEnvironment env =
         buildKLayoutLaunchEnvironment(QProcessEnvironment::systemEnvironment(),
                                       program,
-                                      projectFile);
+                                      projectFile,
+                                      m_launchPdkRoot,
+                                      m_launchPdkName);
 
     qint64 pid = 0;
     const bool started = launchKLayoutDetached(program, args, env, &pid);
@@ -1749,6 +1773,12 @@ void KLayoutTools::startXorProcess(const QString &program,
         p->deleteLater();
     });
 
+    p->setProcessEnvironment(
+        buildKLayoutLaunchEnvironment(QProcessEnvironment::systemEnvironment(),
+                                      program,
+                                      QString(),
+                                      m_launchPdkRoot,
+                                      m_launchPdkName));
     p->start(program, args);
 }
 
@@ -1815,6 +1845,12 @@ void KLayoutTools::startToolWithTempScript(const QString &tool,
                 }
             });
 
+    p->setProcessEnvironment(
+        buildKLayoutLaunchEnvironment(QProcessEnvironment::systemEnvironment(),
+                                      tool,
+                                      QString(),
+                                      m_launchPdkRoot,
+                                      m_launchPdkName));
     p->start(tool, args);
 }
 

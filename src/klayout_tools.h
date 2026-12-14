@@ -16,6 +16,8 @@ public:
     explicit KLayoutTools(QObject *parent = nullptr);
 
     bool isServerRunning() const;
+    /*! Open-PDK env for the next KLayout launch (PDK_ROOT / PDK). Empty clears inject. */
+    void setLaunchPdk(const QString &pdkRoot, const QString &pdkName);
     bool ensureServerRunning(const QString &tool, const QString &projectFile);
     bool sendOpenRequest(const QString &gdsPath, const QString &cellName);
     bool sendOpenOverlayRequest(const QString &masterPath,
@@ -75,6 +77,8 @@ private:
     qint64  m_serverPid      = 0;
     QString m_cmdFile;
     QString m_serverScript;
+    QString m_launchPdkRoot; /*!< Injected as PDK_ROOT when non-empty (Door#11). */
+    QString m_launchPdkName; /*!< Injected as PDK when non-empty (Door#11). */
 };
 
 #endif // KLAYOUT_TOOLS_H

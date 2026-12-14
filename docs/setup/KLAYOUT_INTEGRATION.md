@@ -85,11 +85,27 @@ Compare two layout views (`gds`, `oas`, `lstr`, `layout` / `*.layout.room`) from
 
 Cell resolution matches open-layout rules (selected hierarchy cell, else preferred root cell for the group).
 
+## Environment
+
+Door starts KLayout with a **scrubbed** process environment (`buildKLayoutLaunchEnvironment` in `src/klayout_tools.cpp`): only an allowlist is copied from Door’s own process. That avoids inheriting Door’s `PYTHONPATH` / `LD_LIBRARY_PATH` (Door’s bundled Qt would otherwise break KLayout).
+
+Forwarded for PDK / user config (Door#11):
+
+| Variable | Source |
+|----------|--------|
+| `KLAYOUT_HOME` | Passthrough from the session that started Door (if set) |
+| `KLAYOUT_PATH` | Same passthrough |
+| `PDK_ROOT` / `PDK` | If the Door project has a loaded technology PDK (**Projects → Add New…** on the Open-PDK tech folder), Door injects these from that PDK (`resolvePdkRoot` / `resolvePdkName`). Otherwise passthrough from the session env if set |
+
+Door does not invent `KLAYOUT_HOME` / `KLAYOUT_PATH`. Set them in the shell/desktop session (or use a Layout-tool wrapper) the same way you would when starting KLayout from a terminal.
+
 ## Troubleshooting
 
 | Symptom | Check |
 |---------|--------|
 | KLayout does not start | **Layout** tool path in Tool Manager; executable exists |
+| PDK scripts cannot find PDK | Add the tech folder via **Projects → Add New…**, or export `PDK_ROOT`/`PDK` before starting Door |
+| Custom `~`-replacement / plugins missing | Export `KLAYOUT_HOME` (and optionally `KLAYOUT_PATH`) before starting Door |
 | File opens but wrong/empty cell | Group name may not exist in file; expand layout tree once so hierarchy cache is warm |
 | `*.layout.room` not recognized | mroom streamer not installed in KLayout |
 | Second double-click does nothing | KLayout server died; close KLayout and double-click again to restart |
