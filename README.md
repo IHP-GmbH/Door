@@ -54,6 +54,26 @@ Examples:
 
 Full help: [`scripts/install_room_stack_from_ci.sh`](scripts/install_room_stack_from_ci.sh).
 
+### Install on Windows (CI stack)
+
+1. Download the latest **Door** Windows build from [Actions → Build DOOR](https://github.com/IHP-GmbH/Door/actions) (artifact `door-windows` portable zip, or `door-windows-installer`).
+2. Unpack / install and run `door.exe`.
+3. In Door: **Settings → Tools → GitHub** — set a PAT with Actions Read on Door / Qucs-S / KLayout / EMStudio (and Room if needed).
+4. **Help → Check for updates…** — install or refresh **Qucs-S**, **KLayout** (+mroom), **EMStudio** (and Door itself). They land under:
+
+```text
+%LOCALAPPDATA%\Door\room-stack\<tool>\
+```
+
+Tool Manager paths are updated to that tree when you install from the dialog.
+
+| Tool | Windows notes |
+|------|----------------|
+| Door / Qucs-S / KLayout / EMStudio | CI portable artifacts via Check for updates |
+| Xschem | No Windows binary — use WSL; see [Xschem integration](docs/setup/XSCHEM_INTEGRATION.md) |
+
+There is no `wget` one-liner on Windows yet; the GUI updater is the supported path. Linux users use [`install_room_stack_from_ci.sh`](scripts/install_room_stack_from_ci.sh) instead.
+
 ---
 
 ## 📚 **Development Documentation**
