@@ -88,7 +88,7 @@ There is no `wget` one-liner on Windows yet; the GUI updater is the supported pa
 | **Project / libraries** | [Project Editor](docs/setup/PROJECT_EDITOR.md) · [Import](docs/setup/IMPORT.md) |
 | **Layout / ROOM** | [KLayout](docs/setup/KLAYOUT_INTEGRATION.md) · [ROOM](docs/setup/ROOM_INTEGRATION.md) · [API docs](https://ihp-gmbh.github.io/Room/) |
 | **Schematic (WSL)** | [Xschem integration](docs/setup/XSCHEM_INTEGRATION.md) |
-| **Command Line** | [Python console (CML)](docs/setup/PYTHON_CONSOLE.md) |
+| **Command Line / API Help** | [Python console + autocomplete + ROOM API Help](docs/setup/PYTHON_CONSOLE.md) |
 | **Troubleshooting** | [Common Issues](docs/reference/TROUBLESHOOTING.md) |
 | **Quick Reference** | [Shortcuts & Commands](docs/reference/QUICK_REFERENCE.md) |
 
@@ -170,12 +170,13 @@ DOOR’s main window is built around a familiar library-manager layout, with ROO
 
 - **Project → Categories → Cell → View** — navigate libraries and cell views the way users expect from commercial flows; filter by category and open schematic, symbol, or layout views.
 - **Snapshot** — preview the selected schematic, symbol, or layout without leaving the manager.
-- **Messages & Command Line** — follow status output and drive common actions from a Python-capable command line (see [Python console](docs/setup/PYTHON_CONSOLE.md)).
+- **Messages & Command Line** — follow status output and drive common actions from a Python-capable command line, with **autocomplete** for ROOM / Python APIs (see [Python console](docs/setup/PYTHON_CONSOLE.md)).
+- **ROOM API Help** — dockable in-app documentation for the ROOM Python (and C++) API, with search and class index (same content as the [ROOM API docs](https://ihp-gmbh.github.io/Room/)).
 - **Assistant (LLM agent)** — optional side panel for interactive help while browsing design data.
 - **Tool integration** — open views with KLayout (layout / ROOM), Xschem / Qucs-S (schematic), and keep design data in ROOM `.room` files ([ROOM](https://github.com/IHP-GmbH/Room), [KLayout](docs/setup/KLAYOUT_INTEGRATION.md), [Xschem](docs/setup/XSCHEM_INTEGRATION.md)).
 
 <p align="center">
-  <img src="pics/main.png" alt="DOOR main interface — library manager with Project/Categories/Cell/View, snapshot, command line, and Assistant" width="900">
+  <img src="pics/main.png" alt="DOOR main interface — library manager, Command Line with autocomplete, Assistant, and ROOM API Help" width="900">
 </p>
 
 ### Doxygen cooment style support and documentation generation
