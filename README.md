@@ -10,6 +10,50 @@ Formerly **LibMan**; repository: [`IHP-GmbH/Door`](https://github.com/IHP-GmbH/D
 
 Uses **[ROOM](https://github.com/IHP-GmbH/Room)** ([Reusable Open Object Model](https://ihp-gmbh.github.io/Room/)) for `.room` cell views, import/export converters, and optional layout/schematic bridges. Without Room access DOOR still builds with stubs (`LIBMAN_NO_ROOM`); see [ROOM integration](docs/setup/ROOM_INTEGRATION.md).
 
+### Install on Linux (CI stack)
+
+One script installs **Door**, **Qucs-S**, **Xschem**, **KLayout** (+mroom), and **EMStudio** from the latest successful GitHub Actions artifacts (Ubuntu 24.04 or Rocky 8, auto-detected):
+
+```bash
+mkdir -p ~/door && cd ~/door
+wget -O install_room_stack_from_ci.sh \
+  https://raw.githubusercontent.com/IHP-GmbH/Door/main/scripts/install_room_stack_from_ci.sh
+chmod +x install_room_stack_from_ci.sh
+./install_room_stack_from_ci.sh --yes --prefix "$HOME/.local"
+```
+
+Then put `$HOME/.local/bin` on `PATH` (if it is not already) and run `door`.
+
+Needs `python3`, `tar`, and `curl` or `wget`. For private CI artifacts set a GitHub token first, e.g. `export GH_TOKEN=…` (fine-grained: Actions Read on the Door/Qucs/Xschem/KLayout/EMStudio repos), or let the script prompt and store it encrypted.
+
+Useful options:
+
+| Option | Meaning |
+|--------|---------|
+| `--yes` | Non-interactive (defaults / env) |
+| `--prefix DIR` | Install root (`bin/` + `lib/room-stack/`); default `~/.local` or `/usr/local` |
+| `--tools LIST` | `door,qucs,xschem,klayout,emstudio` or `all` |
+| `--update` | Only refresh tools already under `--prefix` |
+| `--delete` | Remove selected tools (`--tools` required) |
+| `--flavor F` | Force `ubuntu24` or `rocky8` |
+| `--wait` | Wait if CI is still running |
+| `--dry-run` | Print plan only |
+
+Examples:
+
+```bash
+# All tools (first install)
+./install_room_stack_from_ci.sh --yes --prefix "$HOME/.local"
+
+# Update what is already installed
+./install_room_stack_from_ci.sh --yes --prefix "$HOME/.local" --update
+
+# Only Door + KLayout
+./install_room_stack_from_ci.sh --yes --prefix "$HOME/.local" --tools door,klayout
+```
+
+Full help: [`scripts/install_room_stack_from_ci.sh`](scripts/install_room_stack_from_ci.sh).
+
 ---
 
 ## 📚 **Development Documentation**
