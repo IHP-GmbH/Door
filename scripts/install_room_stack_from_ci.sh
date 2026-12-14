@@ -1010,6 +1010,19 @@ run_self_test() {
     fail=1
   fi
 
+  # Door#10: EMTest fixture must ship Touchstone + relative emmodel paths.
+  _emtest_check="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/check_emtest_fixture.py"
+  if [[ -f "$_emtest_check" ]]; then
+    if python3 "$_emtest_check"; then
+      :
+    else
+      fail=1
+    fi
+  else
+    echo "FAIL: missing $_emtest_check" >&2
+    fail=1
+  fi
+
   # Issue #8: comma-containing Tools values must be INI-quoted for QSettings.toString().
   # ToolList stays unquoted (Door uses toStringList()).
   if python3 - <<'PY'
