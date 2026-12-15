@@ -9,16 +9,23 @@
 #include "extension/variantmanager.h"
 #include "QtPropertyBrowser/qttreepropertybrowser.h"
 
+#include <QAction>
 #include <QBrush>
+#include <QContextMenuEvent>
 #include <QDir>
+#include <QEvent>
 #include <QFontMetrics>
+#include <QMenu>
 #include <QSizePolicy>
 #include <QStyle>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QLineEdit>
+#include <QKeySequence>
 #include <QMessageBox>
+#include <QMouseEvent>
+#include <QShortcut>
 #include <QTimer>
 #include <QTreeWidget>
 
@@ -59,11 +66,66 @@ ProjectEditor::ProjectEditor(MainWindow *parent)
 
     connect(m_ui->libraryTree, &QTreeWidget::itemSelectionChanged, this, &ProjectEditor::onLibrarySelectionChanged);
     connect(m_manager, &VariantManager::valueChanged, this, &ProjectEditor::onPathValueChanged);
+    connect(m_browser, &QtTreePropertyBrowser::currentItemChanged,
+            this, &ProjectEditor::onBrowserCurrentItemChanged);
+
+    m_ui->libraryTree->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_ui->libraryTree, &QTreeWidget::customContextMenuRequested,
+            this, &ProjectEditor::onLibraryContextMenu);
+
+    // Capture the pressed tree row itself (not browser currentItem — that lags / clears on focus steal).
+    m_browserTree = m_browser->findChild<QTreeWidget *>();
+    if (m_browserTree) {
+        m_browserTree->viewport()->installEventFilter(this);
+        m_browserTree->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(m_browserTree, &QTreeWidget::customContextMenuRequested,
+                this, &ProjectEditor::onBrowserContextMenu);
+        connect(m_browserTree, &QTreeWidget::itemPressed, this,
+                [this](QTreeWidgetItem *item, int) { rememberPathFromTreeItem(item); });
+        connect(m_browserTree, &QTreeWidget::itemClicked, this,
+                [this](QTreeWidgetItem *item, int) { rememberPathFromTreeItem(item); });
+        connect(m_browserTree, &QTreeWidget::currentItemChanged, this,
+                [this](QTreeWidgetItem *current, QTreeWidgetItem *) {
+                    rememberPathFromTreeItem(current);
+                });
+    }
+
+    // Delete key removes a define() entry from the project file only.
+    auto *delShortcut = new QShortcut(QKeySequence::Delete, this);
+    delShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(delShortcut, &QShortcut::activated, this, &ProjectEditor::on_btnRemovePath_clicked);
+
+    updateToolbarLabels();
 }
 
 ProjectEditor::~ProjectEditor()
 {
     delete m_ui;
+}
+
+bool ProjectEditor::eventFilter(QObject *watched, QEvent *event)
+{
+    if (m_browserTree && watched == m_browserTree->viewport()) {
+        if (event->type() == QEvent::MouseButtonPress
+            || event->type() == QEvent::MouseButtonRelease) {
+            const auto *mouse = static_cast<QMouseEvent *>(event);
+            if (QTreeWidgetItem *item = m_browserTree->itemAt(mouse->pos())) {
+                rememberPathFromTreeItem(item);
+            }
+            // Right-click: our menu only (block QLineEdit/editor default Undo/Redo menu).
+            if (event->type() == QEvent::MouseButtonPress
+                && mouse->button() == Qt::RightButton) {
+                onBrowserContextMenu(mouse->pos());
+                return true;
+            }
+        }
+        if (event->type() == QEvent::ContextMenu) {
+            const auto *ce = static_cast<QContextMenuEvent *>(event);
+            onBrowserContextMenu(ce->pos());
+            return true;
+        }
+    }
+    return QWidget::eventFilter(watched, event);
 }
 
 void ProjectEditor::reloadFromDisk()
@@ -175,6 +237,8 @@ void ProjectEditor::flushCurrentPaths()
 void ProjectEditor::showLibrary(int index)
 {
     m_loading = true;
+    m_lastPathProperty = nullptr;
+    updateToolbarLabels();
     const QList<QtProperty *> existing = m_paths->subProperties();
     for (QtProperty *property : existing) {
         m_paths->removeSubProperty(property);
@@ -355,6 +419,12 @@ bool ProjectEditor::saveToFile(const QString &filePath)
 
 void ProjectEditor::on_btnAddLibrary_clicked()
 {
+    // Path/cell selected → Add means add another define() path, not a library.
+    if (selectedPathProperty()) {
+        on_btnAddPath_clicked();
+        return;
+    }
+
     bool ok = false;
     const QString name = QInputDialog::getText(this,
                                                 tr("Add Library"),
@@ -377,10 +447,17 @@ void ProjectEditor::on_btnAddLibrary_clicked()
     refreshLibraryLabel(index);
     m_ui->libraryTree->setCurrentItem(item);
     m_modified = true;
+    updateToolbarLabels();
 }
 
 void ProjectEditor::on_btnRemoveLibrary_clicked()
 {
+    // Path row selected on the right → remove that define() only (common expectation).
+    if (selectedPathProperty()) {
+        on_btnRemovePath_clicked();
+        return;
+    }
+
     QTreeWidgetItem *item = m_ui->libraryTree->currentItem();
     if (!item) {
         return;
@@ -391,10 +468,244 @@ void ProjectEditor::on_btnRemoveLibrary_clicked()
         return;
     }
 
+    const QString libName = m_libraries.at(index).name;
+    const int pathCount = m_libraries.at(index).paths.size();
+    const QMessageBox::StandardButton answer = QMessageBox::question(
+        this,
+        tr("Remove Library"),
+        tr("Remove library '%1' and its %2 define() path(s) from the project file?\n"
+           "Files and folders on disk are not deleted.")
+            .arg(libName)
+            .arg(pathCount),
+        QMessageBox::Yes | QMessageBox::No,
+        QMessageBox::No);
+    if (answer != QMessageBox::Yes) {
+        return;
+    }
+
     m_currentLibrary = -1;
     m_libraries.removeAt(index);
     setLibraries(m_libraries);
     m_modified = true;
+    updateToolbarLabels();
+}
+
+QString ProjectEditor::initialBrowseDir() const
+{
+    if (m_currentLibrary >= 0 && m_currentLibrary < m_libraries.size()) {
+        for (const QString &path : m_libraries.at(m_currentLibrary).paths) {
+            const QFileInfo fi(path);
+            if (fi.exists()) {
+                return fi.isDir() ? fi.absoluteFilePath() : fi.absolutePath();
+            }
+            if (!fi.absolutePath().isEmpty()) {
+                return fi.absolutePath();
+            }
+        }
+    }
+    if (!m_filePath.isEmpty()) {
+        return QFileInfo(m_filePath).absolutePath();
+    }
+    return m_mainWindow ? m_mainWindow->getCurrentProjectDirectory() : QString();
+}
+
+bool ProjectEditor::isPathProperty(QtProperty *property) const
+{
+    if (!property || property == m_paths || !m_manager || !m_paths) {
+        return false;
+    }
+    if (m_manager->propertyType(property) != VariantManager::filePathTypeId()) {
+        return false;
+    }
+    // Must belong to the currently shown library group.
+    return m_paths->subProperties().contains(property);
+}
+
+QtProperty *ProjectEditor::propertyForTreeItem(QTreeWidgetItem *item) const
+{
+    if (!item || !m_paths || !m_manager) {
+        return nullptr;
+    }
+    // Top-level row is the library group, not a define() path.
+    if (!item->parent()) {
+        return nullptr;
+    }
+
+    const QString name = item->text(0);
+    const QString pathCol = QDir::toNativeSeparators(item->text(1).trimmed());
+    QtProperty *nameOnlyMatch = nullptr;
+    for (QtProperty *property : m_paths->subProperties()) {
+        if (!isPathProperty(property) || property->propertyName() != name) {
+            continue;
+        }
+        const QString value = QDir::toNativeSeparators(m_manager->value(property).toString().trimmed());
+        if (!pathCol.isEmpty() && pathCol == value) {
+            return property;
+        }
+        nameOnlyMatch = property;
+    }
+    return nameOnlyMatch;
+}
+
+void ProjectEditor::rememberPathSelection(QtProperty *property)
+{
+    if (isPathProperty(property)) {
+        m_lastPathProperty = property;
+    }
+    else if (!property || property == m_paths) {
+        m_lastPathProperty = nullptr;
+    }
+    updateToolbarLabels();
+}
+
+void ProjectEditor::rememberPathFromTreeItem(QTreeWidgetItem *item)
+{
+    if (!item) {
+        return;
+    }
+    if (QtProperty *property = propertyForTreeItem(item)) {
+        m_lastPathProperty = property;
+    }
+    else if (!item->parent()) {
+        // Clicked the library group header — clear path selection.
+        m_lastPathProperty = nullptr;
+    }
+    updateToolbarLabels();
+}
+
+void ProjectEditor::updateToolbarLabels()
+{
+    if (!m_ui) {
+        return;
+    }
+
+    const bool pathSelected = selectedPathProperty() != nullptr;
+    if (pathSelected) {
+        m_ui->btnAddLibrary->setText(tr("Add"));
+        m_ui->btnRemoveLibrary->setText(tr("Remove"));
+        m_ui->btnAddLibrary->setToolTip(tr("Add a file or folder path as define() in the project file"));
+        m_ui->btnRemoveLibrary->setToolTip(
+            tr("Remove the selected define() path from the project file (does not delete files on disk)"));
+    }
+    else {
+        m_ui->btnAddLibrary->setText(tr("Add Library"));
+        m_ui->btnRemoveLibrary->setText(tr("Remove Library"));
+        m_ui->btnAddLibrary->setToolTip(tr("Add a library name to the project file"));
+        m_ui->btnRemoveLibrary->setToolTip(
+            tr("Remove the library and its define() lines from the project file (does not delete folders on disk)"));
+    }
+}
+
+void ProjectEditor::onBrowserContextMenu(const QPoint &pos)
+{
+    if (!m_browserTree) {
+        return;
+    }
+
+    QTreeWidgetItem *item = m_browserTree->itemAt(pos);
+    if (item) {
+        m_browserTree->setCurrentItem(item);
+        rememberPathFromTreeItem(item);
+    }
+
+    QMenu menu(this);
+    const bool pathSelected = selectedPathProperty() != nullptr;
+
+    QAction *addAct = menu.addAction(pathSelected ? tr("Add") : tr("Add Path…"));
+    addAct->setEnabled(m_currentLibrary >= 0);
+    QAction *removeAct = menu.addAction(pathSelected ? tr("Remove") : tr("Remove"));
+    removeAct->setEnabled(pathSelected);
+    menu.addSeparator();
+    QAction *removeLibAct = menu.addAction(tr("Remove Library…"));
+    removeLibAct->setEnabled(m_currentLibrary >= 0 && m_ui->libraryTree->currentItem());
+
+    // Map is relative to the viewport when coming from the event filter.
+    const QPoint globalPos = m_browserTree->viewport()->mapToGlobal(pos);
+    QAction *chosen = menu.exec(globalPos);
+    if (!chosen) {
+        return;
+    }
+    if (chosen == addAct) {
+        on_btnAddPath_clicked();
+    }
+    else if (chosen == removeAct) {
+        on_btnRemovePath_clicked();
+    }
+    else if (chosen == removeLibAct) {
+        // Force library removal even if a path row was selected for the menu.
+        m_lastPathProperty = nullptr;
+        updateToolbarLabels();
+        on_btnRemoveLibrary_clicked();
+    }
+}
+
+void ProjectEditor::onLibraryContextMenu(const QPoint &pos)
+{
+    QTreeWidgetItem *item = m_ui->libraryTree->itemAt(pos);
+    if (item) {
+        m_ui->libraryTree->setCurrentItem(item);
+    }
+
+    QMenu menu(this);
+    QAction *addLib = menu.addAction(tr("Add Library"));
+    QAction *removeLib = menu.addAction(tr("Remove Library"));
+    removeLib->setEnabled(item != nullptr);
+    menu.addSeparator();
+    QAction *addPath = menu.addAction(tr("Add Path…"));
+    addPath->setEnabled(m_currentLibrary >= 0);
+
+    QAction *chosen = menu.exec(m_ui->libraryTree->viewport()->mapToGlobal(pos));
+    if (!chosen) {
+        return;
+    }
+    if (chosen == addLib) {
+        m_lastPathProperty = nullptr;
+        updateToolbarLabels();
+        on_btnAddLibrary_clicked();
+    }
+    else if (chosen == removeLib) {
+        m_lastPathProperty = nullptr;
+        updateToolbarLabels();
+        on_btnRemoveLibrary_clicked();
+    }
+    else if (chosen == addPath) {
+        on_btnAddPath_clicked();
+    }
+}
+
+void ProjectEditor::onBrowserCurrentItemChanged(QtBrowserItem *item)
+{
+    if (!item) {
+        updateToolbarLabels();
+        return;
+    }
+    rememberPathSelection(item->property());
+}
+
+QtProperty *ProjectEditor::selectedPathProperty() const
+{
+    if (!m_browser || !m_paths || !m_manager) {
+        return nullptr;
+    }
+
+    // Prefer last clicked path — toolbar buttons steal focus and clear live currentItem.
+    if (isPathProperty(m_lastPathProperty)) {
+        return m_lastPathProperty;
+    }
+
+    if (QtBrowserItem *current = m_browser->currentItem()) {
+        if (isPathProperty(current->property())) {
+            return current->property();
+        }
+    }
+
+    // Last resort: match the internal tree's current row by name + path column.
+    if (m_browserTree) {
+        if (QTreeWidgetItem *ti = m_browserTree->currentItem()) {
+            return propertyForTreeItem(ti);
+        }
+    }
+    return nullptr;
 }
 
 void ProjectEditor::on_btnAddPath_clicked()
@@ -404,34 +715,70 @@ void ProjectEditor::on_btnAddPath_clicked()
         return;
     }
 
-    addPathProperty(QString());
+    QMessageBox choice(this);
+    choice.setWindowTitle(tr("Add to project file"));
+    choice.setText(tr("Add a define() path to the project file only.\n"
+                      "Nothing is copied or created on disk."));
+    QPushButton *filesBtn = choice.addButton(tr("Add File(s)…"), QMessageBox::AcceptRole);
+    QPushButton *folderBtn = choice.addButton(tr("Add Folder…"), QMessageBox::AcceptRole);
+    choice.addButton(QMessageBox::Cancel);
+    choice.exec();
+
+    QStringList toAdd;
+    const QString startDir = initialBrowseDir();
+    if (choice.clickedButton() == filesBtn) {
+        toAdd = QFileDialog::getOpenFileNames(this,
+                                              tr("Add file path(s) to project"),
+                                              startDir,
+                                              viewFileFilter());
+    }
+    else if (choice.clickedButton() == folderBtn) {
+        const QString dir = QFileDialog::getExistingDirectory(
+            this,
+            tr("Add library folder to project"),
+            startDir);
+        if (!dir.isEmpty()) {
+            toAdd << dir;
+        }
+    }
+    else {
+        return;
+    }
+
+    if (toAdd.isEmpty()) {
+        return;
+    }
+
+    for (const QString &path : toAdd) {
+        addPathProperty(QDir::toNativeSeparators(path));
+    }
     const QList<QtBrowserItem *> top = m_browser->topLevelItems();
     for (QtBrowserItem *item : top) {
         m_browser->setExpanded(item, true);
     }
+    flushCurrentPaths();
+    refreshLibraryLabel(m_currentLibrary);
     m_modified = true;
 }
 
 void ProjectEditor::on_btnRemovePath_clicked()
 {
-    QtBrowserItem *current = m_browser->currentItem();
-    if (!current) {
+    QtProperty *property = selectedPathProperty();
+    if (!property) {
+        QMessageBox::information(this,
+                                 tr("Project Editor"),
+                                 tr("Select a path entry on the right, then Delete.\n"
+                                    "This only removes the define() line from the project file."));
         return;
     }
 
-    QtProperty *property = current->property();
-    if (!property || property == m_paths) {
-        return;
-    }
-    if (m_manager->propertyType(property) != VariantManager::filePathTypeId()) {
-        return;
-    }
-
+    m_lastPathProperty = nullptr;
     m_paths->removeSubProperty(property);
     delete property;
     flushCurrentPaths();
     refreshLibraryLabel(m_currentLibrary);
     m_modified = true;
+    updateToolbarLabels();
 }
 
 void ProjectEditor::on_btnClose_clicked()

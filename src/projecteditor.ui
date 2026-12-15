@@ -30,28 +30,40 @@
      <item>
       <widget class="QPushButton" name="btnAddLibrary">
        <property name="text">
-        <string>Add</string>
+        <string>Add Library</string>
+       </property>
+       <property name="toolTip">
+        <string>Add a library name to the project file</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QPushButton" name="btnRemoveLibrary">
        <property name="text">
-        <string>Remove</string>
+        <string>Remove Library</string>
+       </property>
+       <property name="toolTip">
+        <string>Remove the library and its define() lines from the project file (does not delete folders on disk)</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QPushButton" name="btnAddPath">
        <property name="text">
-        <string>Add Path</string>
+        <string>Add</string>
+       </property>
+       <property name="toolTip">
+        <string>Add a file or folder path as define() in the project file (does not copy anything on disk)</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QPushButton" name="btnRemovePath">
        <property name="text">
-        <string>Remove Path</string>
+        <string>Delete</string>
+       </property>
+       <property name="toolTip">
+        <string>Remove the selected define() path from the project file (does not delete files or folders on disk)</string>
        </property>
       </widget>
      </item>
@@ -123,10 +135,10 @@
    <item>
     <widget class="QLabel" name="labelHelp">
      <property name="text">
-      <string>Missing files stay in the list and are shown in red. The button next to a path picks a file.</string>
+      <string>Edits the project file only. Add/Delete change define() lines — nothing is created or removed on disk. Missing paths stay listed in red until deleted or fixed.</string>
      </property>
         <property name="wordWrap">
-         <bool>false</bool>
+         <bool>true</bool>
         </property>
     </widget>
    </item>
