@@ -1030,6 +1030,22 @@ QStringList MainWindow::resolveTechLibraryCorePaths(const QString &techLibraryNa
         return paths;
     }
 
+    auto appendSymbolRoomsUnder = [&](const QString &dirPath) {
+        if(dirPath.isEmpty() || !QDir(dirPath).exists()) {
+            return;
+        }
+        QDirIterator it(dirPath,
+                        QStringList() << QStringLiteral("*.symbol.room"),
+                        QDir::Files,
+                        QDirIterator::Subdirectories);
+        while(it.hasNext()) {
+            const QString discovered = QDir::toNativeSeparators(it.next());
+            if(!paths.contains(discovered)) {
+                paths.append(discovered);
+            }
+        }
+    };
+
     const QString rootKey = getLibraryKeyPrefix() + techLibraryName;
     QString rootPath;
     if(m_properties->exists(rootKey)) {
@@ -1085,19 +1101,26 @@ QStringList MainWindow::resolveTechLibraryCorePaths(const QString &techLibraryNa
     if(!m_currentProjFile.isEmpty()) {
         const QDir libDir(QFileInfo(m_currentProjFile).absoluteDir().filePath(techLibraryName));
         if(libDir.exists()) {
-            QDirIterator it(libDir.absolutePath(),
-                            QStringList() << QStringLiteral("*.symbol.room"),
-                            QDir::Files,
-                            QDirIterator::Subdirectories);
-            while(it.hasNext()) {
-                const QString discovered = QDir::toNativeSeparators(it.next());
-                if(!paths.contains(discovered)) {
-                    paths.append(discovered);
-                }
-            }
+            appendSymbolRoomsUnder(libDir.absolutePath());
             paths.sort();
             paths.removeDuplicates();
         }
+    }
+
+    // attach(design, "ihp-sg13g2") uses the PDK tree name, not a Door library root.
+    // Resolve symbol cores from the PDK's registered libraries (e.g. sg13g2_pr).
+    if(paths.isEmpty()) {
+        for(const DoorPdkInfo &pdk : m_loadedPdks) {
+            if(pdk.name.compare(techLibraryName, Qt::CaseInsensitive) != 0) {
+                continue;
+            }
+            for(const DoorPdkLibrary &lib : pdk.libraries) {
+                appendSymbolRoomsUnder(lib.path);
+            }
+            break;
+        }
+        paths.sort();
+        paths.removeDuplicates();
     }
 
     return paths;

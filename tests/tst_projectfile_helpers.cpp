@@ -3,6 +3,7 @@
 #include "mainwindow_test_hooks.h"
 
 #include "mainwindow.h"
+#include "door_pdk.h"
 
 #include <QDir>
 #include <QFile>
@@ -252,4 +253,54 @@ void ProjectFileHelpersTest::existingLibraryValidationAndRename()
     found.clear();
     QVERIFY(MainWindowTestHooks::directoryContainsConfiguredViews(&w, schLib, &found));
     QCOMPARE(found.first(), QStringLiteral("sch"));
+}
+
+/*!*********************************************************************************************************************
+ * \brief attach(design, pdkName) must resolve Tech ROOM via PDK libs (ADC + ihp-sg13g2 case).
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::techRoomFromPdkAttach()
+{
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString pdkRoot = td.path() + QStringLiteral("/ihp-sg13g2");
+    const QString prLib = pdkRoot + QStringLiteral("/libs.ref/sg13g2_pr");
+    const QString cellDir = prLib + QStringLiteral("/nmos");
+    QVERIFY(QDir().mkpath(cellDir));
+    QVERIFY(QDir().mkpath(prLib + QStringLiteral("/gds"))); // Open-PDK looksLikeLibraryDir
+    QVERIFY(QDir().mkpath(pdkRoot + QStringLiteral("/libs.tech/klayout")));
+    {
+        QFile f(cellDir + QStringLiteral("/nmos.symbol.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+
+    DoorPdkInfo pdk = loadDoorPdk(pdkRoot, QStringLiteral("ihp-sg13g2"));
+    QVERIFY2(pdk.ok, qPrintable(pdk.error));
+    QVERIFY2(!pdk.libraries.isEmpty(), "expected libs.ref/sg13g2_pr");
+    QString err;
+    QVERIFY2(MainWindowTestHooks::registerLoadedPdk(&w, pdk, &err), qPrintable(err));
+
+    // Design library ADC at path "designs" with tech attach = PDK name (user report).
+    const QString designs = td.path() + QStringLiteral("/designs");
+    QVERIFY(QDir().mkpath(designs + QStringLiteral("/adc_tb")));
+    {
+        QFile f(designs + QStringLiteral("/adc_tb/adc_tb.schematic.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+    MainWindowTestHooks::setLibraryRootDirectory(&w, QStringLiteral("ADC"), designs);
+    MainWindowTestHooks::addTechLibraryAttach(&w, QStringLiteral("ADC"), QStringLiteral("ihp-sg13g2"));
+
+    const QStringList cores =
+        MainWindowTestHooks::resolveTechLibraryCorePaths(&w, QStringLiteral("ihp-sg13g2"));
+    QVERIFY2(!cores.isEmpty(), "expected *.symbol.room under PDK libs.ref");
+    QVERIFY(cores.first().contains(QStringLiteral("nmos.symbol.room")));
+
+    const QString summary =
+        MainWindowTestHooks::resolveTechLibraryCorePath(&w, QStringLiteral("ihp-sg13g2"));
+    QVERIFY(!summary.isEmpty());
+    QVERIFY(summary != QStringLiteral("(not found)"));
 }

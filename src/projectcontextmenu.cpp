@@ -14,6 +14,7 @@
 #include <QMessageBox>
 #include <QSet>
 #include <QInputDialog>
+#include <QDir>
 
 #if QT_VERSION >= 0x050000
 #include <QScreen>
@@ -894,7 +895,8 @@ void MainWindow::showFolderInfo(const QString &title, const QString &alias, cons
 
     QString owner = QFileInfo(folderPath).owner();
     QString group = QFileInfo(folderPath).group();
-    QString lastModify = QFileInfo(folderPath).lastModified().toString("dd:mm:yyyy");
+    // Qt: MM = month, mm = minutes (was wrongly showing e.g. 14:56:2026).
+    QString lastModify = QFileInfo(folderPath).lastModified().toString(QStringLiteral("dd.MM.yyyy"));
 
     QString permissions = "";
     if(QFileInfo(folderPath).isReadable()) {
@@ -961,6 +963,19 @@ void MainWindow::showProjectInfo()
             const QString corePath = resolveTechLibraryCorePath(techLib);
             if(!corePath.isEmpty()) {
                 extra += QStringLiteral("\tTech ROOM (%1): ").arg(techLib) + corePath + QLatin1Char('\n');
+                continue;
+            }
+
+            QString pdkRoot;
+            for(const DoorPdkInfo &pdk : m_loadedPdks) {
+                if(pdk.name.compare(techLib, Qt::CaseInsensitive) == 0) {
+                    pdkRoot = pdk.rootPath;
+                    break;
+                }
+            }
+            if(!pdkRoot.isEmpty()) {
+                extra += QStringLiteral("\tTech ROOM (%1): PDK %2 (no *.symbol.room under libs yet)\n")
+                             .arg(techLib, QDir::toNativeSeparators(pdkRoot));
             }
             else {
                 extra += QStringLiteral("\tTech ROOM (%1): (not found)\n").arg(techLib);
@@ -1177,6 +1192,13 @@ void MainWindow::attachTechLibrary()
 
     const QStringList already = getTechLibraryAttachList(designLib);
     QStringList candidates = registeredLibraryNames();
+    // PDK roots are excluded from registeredLibraryNames(); still offer them so
+    // attach(design, "ihp-sg13g2") can resolve symbol cores via the PDK libs.
+    for(const DoorPdkInfo &pdk : m_loadedPdks) {
+        if(!pdk.name.isEmpty() && !candidates.contains(pdk.name)) {
+            candidates << pdk.name;
+        }
+    }
     candidates.removeAll(designLib);
     for(const QString &tech : already) {
         candidates.removeAll(tech);

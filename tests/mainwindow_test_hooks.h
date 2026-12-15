@@ -295,6 +295,26 @@ public:
     {
         return w->collectSupportedViewSuffixes();
     }
+
+    static bool registerLoadedPdk(MainWindow *w, const DoorPdkInfo &pdk, QString *errorOut = nullptr)
+    {
+        return w->registerLoadedPdk(pdk, errorOut);
+    }
+
+    static QString resolveTechLibraryCorePath(MainWindow *w, const QString &techLibraryName)
+    {
+        return w->resolveTechLibraryCorePath(techLibraryName);
+    }
+
+    static QStringList resolveTechLibraryCorePaths(MainWindow *w, const QString &techLibraryName)
+    {
+        return w->resolveTechLibraryCorePaths(techLibraryName);
+    }
+
+    static QStringList registeredLibraryNames(MainWindow *w)
+    {
+        return w->registeredLibraryNames();
+    }
 };
 
 #endif // MAINWINDOW_TEST_HOOKS_H

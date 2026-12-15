@@ -2277,6 +2277,10 @@ QStringList MainWindow::registeredLibraryNames() const
         if (!item) {
             continue;
         }
+        // PDK group nodes are not attachable tech libraries (use child libs / PDK name via pdk()).
+        if (item->data(0, RoleType).toInt() == ItemPdkRoot) {
+            continue;
+        }
         const QString libraryName = item->text(0).trimmed();
         if (!libraryName.isEmpty() && !names.contains(libraryName)) {
             names << libraryName;
