@@ -315,6 +315,11 @@ public:
     {
         return w->registeredLibraryNames();
     }
+
+    static QList<QPair<QString, QString>> getCurrentProjectEntries(MainWindow *w)
+    {
+        return w->getCurrentProjectEntries();
+    }
 };
 
 #endif // MAINWINDOW_TEST_HOOKS_H

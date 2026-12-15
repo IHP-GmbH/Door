@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <QTreeWidgetItem>
 
 #include <QtTest/QtTest>
@@ -303,4 +304,77 @@ void ProjectFileHelpersTest::techRoomFromPdkAttach()
         MainWindowTestHooks::resolveTechLibraryCorePath(&w, QStringLiteral("ihp-sg13g2"));
     QVERIFY(!summary.isEmpty());
     QVERIFY(summary != QStringLiteral("(not found)"));
+}
+
+/*!*********************************************************************************************************************
+ * \brief Cadence-style save: many cell views under designs/ → one define("ADC","designs").
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::saveCollapsesDirectoryLibraryDefines()
+{
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString designs = td.path() + QStringLiteral("/designs");
+    QVERIFY(QDir().mkpath(designs + QStringLiteral("/adc_tb")));
+    QVERIFY(QDir().mkpath(designs + QStringLiteral("/bootstrap_switch")));
+    {
+        QFile f(designs + QStringLiteral("/adc_tb/adc_tb.schematic.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+    {
+        QFile f(designs + QStringLiteral("/bootstrap_switch/bootstrap_switch.schematic.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+    {
+        QFile f(designs + QStringLiteral("/bootstrap_switch/bootstrap_switch.symbol.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+
+    // Simulate legacy per-file define() load (no directory root key yet).
+    QTemporaryDir projTd;
+    QVERIFY(projTd.isValid());
+    const QString projFile = projTd.path() + QStringLiteral("/adc.projects");
+    {
+        QFile f(projFile);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        QTextStream out(&f);
+        out << "define(\"ADC\", \"designs/adc_tb/adc_tb.schematic.room\");\n";
+        out << "define(\"ADC\", \"designs/bootstrap_switch/bootstrap_switch.schematic.room\");\n";
+        out << "define(\"ADC\", \"designs/bootstrap_switch/bootstrap_switch.symbol.room\");\n";
+    }
+    // Paths in the file are relative to the project dir — copy designs beside it.
+    QVERIFY(QDir().mkpath(projTd.path() + QStringLiteral("/designs/adc_tb")));
+    QVERIFY(QDir().mkpath(projTd.path() + QStringLiteral("/designs/bootstrap_switch")));
+    QVERIFY(QFile::copy(designs + QStringLiteral("/adc_tb/adc_tb.schematic.room"),
+                        projTd.path() + QStringLiteral("/designs/adc_tb/adc_tb.schematic.room")));
+    QVERIFY(QFile::copy(designs + QStringLiteral("/bootstrap_switch/bootstrap_switch.schematic.room"),
+                        projTd.path()
+                            + QStringLiteral("/designs/bootstrap_switch/bootstrap_switch.schematic.room")));
+    QVERIFY(QFile::copy(designs + QStringLiteral("/bootstrap_switch/bootstrap_switch.symbol.room"),
+                        projTd.path()
+                            + QStringLiteral("/designs/bootstrap_switch/bootstrap_switch.symbol.room")));
+
+    MainWindowTestHooks::loadProjectFile(&w, projFile);
+
+    const QList<QPair<QString, QString>> entries = MainWindowTestHooks::getCurrentProjectEntries(&w);
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.first().first, QStringLiteral("ADC"));
+    QVERIFY2(QFileInfo(entries.first().second).isDir(), qPrintable(entries.first().second));
+    QVERIFY2(QDir::fromNativeSeparators(entries.first().second)
+                 .endsWith(QStringLiteral("/designs")),
+             qPrintable(entries.first().second));
+
+    const QString outProj = projTd.path() + QStringLiteral("/adc_saved.projects");
+    QVERIFY(MainWindowTestHooks::saveProjectEntriesToFile(&w, outProj, entries, false));
+    QFile saved(outProj);
+    QVERIFY(saved.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString text = QString::fromUtf8(saved.readAll());
+    QVERIFY2(text.contains(QStringLiteral("define(\"ADC\"")), qPrintable(text));
+    QVERIFY2(!text.contains(QStringLiteral("adc_tb.schematic.room")), qPrintable(text));
+    QVERIFY2(text.contains(QStringLiteral("designs")), qPrintable(text));
 }

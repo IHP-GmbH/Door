@@ -115,3 +115,29 @@ void LibDefineUtilsTest::wildcardDefine_coversExpandedFiles()
                                                       QStringLiteral("analogLib/C/*"),
                                                       corePath));
 }
+
+void LibDefineUtilsTest::commonLibraryRoot_fromCadenceStyleViews()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString designs = dir.path() + QStringLiteral("/designs");
+    QVERIFY(QDir().mkpath(designs + QStringLiteral("/adc_tb")));
+    QVERIFY(QDir().mkpath(designs + QStringLiteral("/bootstrap_switch")));
+
+    const QStringList views{
+        designs + QStringLiteral("/adc_tb/adc_tb.schematic.room"),
+        designs + QStringLiteral("/bootstrap_switch/bootstrap_switch.schematic.room"),
+        designs + QStringLiteral("/bootstrap_switch/bootstrap_switch.symbol.room"),
+    };
+    for (const QString &p : views) {
+        QVERIFY(writeTextFile(p, QStringLiteral("room")));
+    }
+
+    const QString root = libdefine::commonLibraryRootFromViewPaths(views);
+    QCOMPARE(QDir::fromNativeSeparators(root), QDir::fromNativeSeparators(designs));
+
+    // Disagreeing roots → empty.
+    QCOMPARE(libdefine::commonLibraryRootFromViewPaths(
+                 QStringList{views.first(), dir.path() + QStringLiteral("/other/c/c.schematic.room")}),
+             QString());
+}

@@ -20,6 +20,14 @@ bool isPathCoveredByWildcardDefine(const QString &projectDir,
                                    const QString &pattern,
                                    const QString &absoluteFilePath);
 
+/*!
+ * \brief Cadence-style library root: parent of every cell folder for the given views.
+ *
+ * Expects paths like `<lib>/<cell>/<cell>.schematic.room` (or `*.emsetup` dirs).
+ * Returns empty if paths disagree or the list is empty.
+ */
+QString commonLibraryRootFromViewPaths(const QStringList &absoluteViewPaths);
+
 } // namespace libdefine
 
 #endif // LIBDEFINE_UTILS_H

@@ -344,6 +344,38 @@ void MainWindow::loadProjectFile(const QString &fileName)
                    false);
     }
 
+    // Cadence-style: if every view of a library shares one parent folder, remember it as
+    // the library root so save can emit a single define("Lib","dir") line.
+    for(const QString &libName : loadedLibraries) {
+        if(hasWildcardDefineForLibrary(libName)) {
+            continue;
+        }
+        const QString rootKey = getLibraryKeyPrefix() + libName;
+        if(m_properties->exists(rootKey)) {
+            const QFileInfo rootInfo(m_properties->get<QString>(rootKey).trimmed());
+            if(rootInfo.exists() && rootInfo.isDir()) {
+                continue;
+            }
+        }
+
+        QStringList viewPaths;
+        const QString prefix = getLibraryKeyPrefix() + libName + QLatin1Char('/');
+        const QMap<QString, PropertyItem *> props = m_properties->getMap();
+        for(auto it = props.constBegin(); it != props.constEnd(); ++it) {
+            if(!it.key().startsWith(prefix)) {
+                continue;
+            }
+            const QString path = m_properties->get<QString>(it.key()).trimmed();
+            if(!path.isEmpty() && QFileInfo::exists(path)) {
+                viewPaths << path;
+            }
+        }
+        const QString inferred = libdefine::commonLibraryRootFromViewPaths(viewPaths);
+        if(!inferred.isEmpty()) {
+            setLibraryRootDirectory(libName, inferred);
+        }
+    }
+
     loadLibraries();
     applyPdkTreeGrouping();
 
@@ -583,12 +615,14 @@ QList<QPair<QString, QString>> MainWindow::getCurrentProjectEntries() const
 {
     QList<QPair<QString, QString>> entries;
     QSet<QString> coveredFiles;
+    QSet<QString> libsWithWildcard;
     const QDir projectDir = m_currentProjFile.isEmpty()
         ? QDir()
         : QFileInfo(m_currentProjFile).absoluteDir();
 
     for(const QPair<QString, QString> &wildcard : m_wildcardDefines) {
         entries.append(wildcard);
+        libsWithWildcard.insert(wildcard.first);
         if(!projectDir.path().isEmpty()) {
             const QStringList expanded =
                 libdefine::expandWildcardDefinePath(projectDir.absolutePath(), wildcard.second);
@@ -598,10 +632,12 @@ QList<QPair<QString, QString>> MainWindow::getCurrentProjectEntries() const
         }
     }
 
-    QSet<QString> librariesWithViews;
     const QSet<QString> pdkMembers = pdkMemberLibraryNames();
-
     const QMap<QString, PropertyItem*> propItems = m_properties->getMap();
+
+    // libName → explicit directory root (define("Lib","dir")) and/or view files.
+    QMap<QString, QString> directoryRoots;
+    QMap<QString, QStringList> viewFilesByLib;
 
     for(auto it = propItems.constBegin(); it != propItems.constEnd(); ++it) {
         const QString key = it.key();
@@ -611,20 +647,36 @@ QList<QPair<QString, QString>> MainWindow::getCurrentProjectEntries() const
 
         QString tail = key;
         tail.remove(getLibraryKeyPrefix());
+        if(tail.isEmpty()) {
+            continue;
+        }
 
-        const int pos = tail.indexOf('/');
-        if (pos < 0) {
+        const int pos = tail.indexOf(QLatin1Char('/'));
+        if(pos < 0) {
+            const QString libName = tail.trimmed();
+            if(libName.isEmpty() || pdkMembers.contains(libName) || libsWithWildcard.contains(libName)) {
+                continue;
+            }
+            const QString rootPath = m_properties->get<QString>(key).trimmed();
+            const QFileInfo rootInfo(rootPath);
+            if(rootInfo.exists() && rootInfo.isDir()) {
+                directoryRoots.insert(libName, QDir::toNativeSeparators(rootInfo.absoluteFilePath()));
+            }
             continue;
         }
 
         const QString libName = tail.left(pos).trimmed();
-        if(libName.isEmpty() || pdkMembers.contains(libName)) {
+        if(libName.isEmpty() || pdkMembers.contains(libName) || libsWithWildcard.contains(libName)) {
             continue;
         }
 
         const QString filePath = m_properties->get<QString>(key).trimmed();
         QFileInfo fi(filePath);
-        if(!fi.exists() || !fi.isFile()) {
+        if(!fi.exists()) {
+            continue;
+        }
+        // View files and emsetup directories both count as view paths.
+        if(!fi.isFile() && !fi.isDir()) {
             continue;
         }
 
@@ -632,37 +684,56 @@ QList<QPair<QString, QString>> MainWindow::getCurrentProjectEntries() const
         if(coveredFiles.contains(absolutePath)) {
             continue;
         }
-
-        librariesWithViews.insert(libName);
-        entries.append(qMakePair(libName, absolutePath));
+        viewFilesByLib[libName].append(absolutePath);
     }
 
-    for(auto it = propItems.constBegin(); it != propItems.constEnd(); ++it) {
-        const QString key = it.key();
-        if(!key.toUpper().startsWith(getLibraryKeyPrefix())) {
-            continue;
-        }
+    QSet<QString> emittedLibs;
 
-        QString tail = key;
-        tail.remove(getLibraryKeyPrefix());
-        if (tail.contains(QLatin1Char('/'))) {
-            continue;
-        }
-
-        const QString libName = tail.trimmed();
-        if (libName.isEmpty() || librariesWithViews.contains(libName) || pdkMembers.contains(libName)) {
-            continue;
-        }
-
-        const QString rootPath = m_properties->get<QString>(key).trimmed();
-        const QFileInfo rootInfo(rootPath);
-        if (!rootInfo.exists() || !rootInfo.isDir()) {
-            continue;
-        }
-
-        entries.append(qMakePair(libName, rootInfo.absoluteFilePath()));
+    // Prefer Cadence-style: one define(lib, directory) when everything lives under one root.
+    QSet<QString> allLibs;
+    for(auto it = directoryRoots.constBegin(); it != directoryRoots.constEnd(); ++it) {
+        allLibs.insert(it.key());
+    }
+    for(auto it = viewFilesByLib.constBegin(); it != viewFilesByLib.constEnd(); ++it) {
+        allLibs.insert(it.key());
     }
 
+    QStringList libNames = allLibs.values();
+    libNames.sort(Qt::CaseInsensitive);
+    for(const QString &libName : libNames) {
+        QString root = directoryRoots.value(libName);
+        const QStringList views = viewFilesByLib.value(libName);
+
+        if(root.isEmpty() && !views.isEmpty()) {
+            root = QDir::toNativeSeparators(libdefine::commonLibraryRootFromViewPaths(views));
+        }
+
+        if(!root.isEmpty() && QFileInfo(root).isDir()) {
+            const QString rootNative = QDir::toNativeSeparators(QFileInfo(root).absoluteFilePath());
+            entries.append(qMakePair(libName, rootNative));
+            emittedLibs.insert(libName);
+
+            // Keep rare views that sit outside the library directory as per-file defines.
+            const QString rootClean = QDir::fromNativeSeparators(QDir::cleanPath(rootNative));
+            for(const QString &viewPath : views) {
+                const QString abs = QDir::toNativeSeparators(QFileInfo(viewPath).absoluteFilePath());
+                const QString absClean = QDir::fromNativeSeparators(QDir::cleanPath(abs));
+                if(absClean.compare(rootClean, Qt::CaseInsensitive) == 0
+                   || absClean.startsWith(rootClean + QLatin1Char('/'), Qt::CaseInsensitive)) {
+                    continue;
+                }
+                entries.append(qMakePair(libName, abs));
+            }
+            continue;
+        }
+
+        for(const QString &viewPath : views) {
+            entries.append(qMakePair(libName, viewPath));
+        }
+        emittedLibs.insert(libName);
+    }
+
+    Q_UNUSED(emittedLibs);
     return entries;
 }
 

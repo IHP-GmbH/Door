@@ -19,6 +19,7 @@ private slots:
     void resolveAndDiscoverBranches();
     void existingLibraryValidationAndRename();
     void techRoomFromPdkAttach();
+    void saveCollapsesDirectoryLibraryDefines();
 };
 
 #endif // TST_PROJECTFILE_HELPERS_H

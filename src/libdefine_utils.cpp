@@ -121,4 +121,37 @@ bool isPathCoveredByWildcardDefine(const QString &projectDir,
     return false;
 }
 
+QString commonLibraryRootFromViewPaths(const QStringList &absoluteViewPaths)
+{
+    QString commonRoot;
+    for (const QString &raw : absoluteViewPaths) {
+        const QString path = QDir::cleanPath(raw.trimmed());
+        if (path.isEmpty()) {
+            continue;
+        }
+
+        const QFileInfo fi(path);
+        // View file → cell dir; emsetup directory → itself is the view, parent is cell.
+        const QString cellDir = fi.isDir() ? fi.absolutePath() : fi.absolutePath();
+        if (cellDir.isEmpty()) {
+            return QString();
+        }
+        const QString libRoot = QFileInfo(cellDir).absolutePath();
+        if (libRoot.isEmpty()) {
+            return QString();
+        }
+
+        const QString normalized = QDir::cleanPath(libRoot);
+        if (commonRoot.isEmpty()) {
+            commonRoot = normalized;
+            continue;
+        }
+        if (commonRoot.compare(normalized, Qt::CaseInsensitive) != 0) {
+            return QString();
+        }
+    }
+
+    return commonRoot;
+}
+
 } // namespace libdefine
