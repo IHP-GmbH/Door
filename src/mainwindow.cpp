@@ -11,6 +11,9 @@
 #include <QMouseEvent>
 #include <QTextStream>
 #include <QFileDialog>
+#include <QAbstractButton>
+#include <QDialogButtonBox>
+#include <QPushButton>
 #include <QDirIterator>
 #include <QInputDialog>
 #include <QTemporaryFile>
@@ -832,9 +835,56 @@ void MainWindow::loadSettings()
     else {
         m_properties->set("ToolList", "Schematic,Layout");
         m_properties->set("Schematic", "nedit");
-        m_properties->set("SchematicViews", "cdl,spice,schematic,symbol");
+        // Include sch/sym: native Xschem (and similar) library views use those names.
+        m_properties->set("SchematicViews", "cdl,spice,schematic,symbol,sch,sym");
         m_properties->set("Layout", "klayout");
         m_properties->set("LayoutViews", "gds,oas,lstr,layout");
+    }
+
+    // Existing installs often omit sch/sym from SchematicViews; Xschem libraries then
+    // look "broken" until users hand-edit Tool Manager. Keep them on by default.
+    {
+        const QStringList tools =
+            m_properties->exists(QStringLiteral("ToolList"))
+                ? m_properties->get<QString>(QStringLiteral("ToolList"))
+                      .split(QLatin1Char(','), Qt::SkipEmptyParts)
+                : QStringList();
+        bool hasSchematicTab = tools.isEmpty();
+        for (const QString &t : tools) {
+            if (t.trimmed() == QLatin1String("Schematic")) {
+                hasSchematicTab = true;
+                break;
+            }
+        }
+        if (hasSchematicTab) {
+            QStringList schViews;
+            if (m_properties->exists(QStringLiteral("SchematicViews"))) {
+                schViews = m_properties->get<QString>(QStringLiteral("SchematicViews"))
+                               .remove(QLatin1Char(' '))
+                               .split(QLatin1Char(','), Qt::SkipEmptyParts);
+                for (QString &v : schViews) {
+                    v = v.trimmed().toLower();
+                }
+                schViews.removeAll(QString());
+            } else {
+                schViews = QStringList{QStringLiteral("cdl"), QStringLiteral("spice"),
+                                       QStringLiteral("schematic"), QStringLiteral("symbol")};
+            }
+            bool changed = !m_properties->exists(QStringLiteral("SchematicViews"));
+            for (const QString &alias : {QStringLiteral("sch"), QStringLiteral("sym")}) {
+                if (!schViews.contains(alias)) {
+                    schViews << alias;
+                    changed = true;
+                }
+            }
+            if (changed) {
+                const QString joined = schViews.join(QLatin1Char(','));
+                m_properties->set(QStringLiteral("SchematicViews"), joined);
+#ifndef LIBMAN_TESTING
+                settings.setValue(QStringLiteral("SchematicViews"), joined);
+#endif
+            }
+        }
     }
 
     m_properties->set("PdfReader", pdfReader);
@@ -1722,6 +1772,21 @@ QStringList MainWindow::layoutViewsForTool(const QString &toolName) const
     if(trimmedTool == QStringLiteral("EM") && views.isEmpty()) {
         views << QStringLiteral("emsetup");
     }
+    // Native Xschem library views are registered as sch/sym (not schematic/symbol).
+    if(trimmedTool == QStringLiteral("Schematic")) {
+        if(views.isEmpty()) {
+            views << QStringLiteral("cdl") << QStringLiteral("spice")
+                  << QStringLiteral("schematic") << QStringLiteral("symbol")
+                  << QStringLiteral("sch") << QStringLiteral("sym");
+        } else {
+            if(!views.contains(QStringLiteral("sch"))) {
+                views << QStringLiteral("sch");
+            }
+            if(!views.contains(QStringLiteral("sym"))) {
+                views << QStringLiteral("sym");
+            }
+        }
+    }
 
     views.sort();
     return views;
@@ -2374,7 +2439,10 @@ QStringList MainWindow::getCurrentGroups(const QString &libName) const
         }
     }
 
-    if(hasWildcardDefineForLibrary(libName)) {
+    // Directory libraries (Add Existing Library / define(dir)) and wildcard libs
+    // both discover cells from disk; property keys alone are empty for dir roots.
+    const QString libRoot = getLibraryPath(libName);
+    if(!libRoot.isEmpty() && QFileInfo(libRoot).isDir()) {
         for(const QString &groupName : discoverCellNamesFromDisk(libName)) {
             if(!groups.contains(groupName)) {
                 groups << groupName;
@@ -6659,30 +6727,29 @@ void MainWindow::on_treeLibs_itemChanged(QTreeWidgetItem *item, int column)
         return;
     }
 
-    QString projName = item->text(column);
-    QString key = getLibraryKeyPrefix() + m_itemText;
-    QString libPath = m_properties->get<QString> (key);
-
-    if(!QFileInfo(libPath).isDir()) {
+    const QString oldName = m_itemText.trimmed();
+    const QString newName = item->text(column).trimmed();
+    if(oldName.isEmpty() || newName.isEmpty() || newName == oldName) {
         return;
     }
 
-    QString targetPath = QDir::toNativeSeparators(QFileInfo(libPath).absolutePath() + "/" + projName);
-    if(QFileInfo(targetPath).exists()) {
-        error(QString("Directory '%1' aleardy exists.").arg(targetPath));
-        item->setText(column, m_itemText);
+    QString err;
+    if(!renameLibraryInternal(oldName, newName, &err)) {
+        error(err.isEmpty() ? tr("Failed to rename library.") : err, false);
+        QSignalBlocker blocker(m_ui->treeLibs);
+        item->setText(column, oldName);
         return;
     }
 
-    QDir dir;
-    dir.rename(libPath, targetPath);
+    m_itemText = newName;
+    loadLibraries();
+    applyPdkTreeGrouping();
+    if(QTreeWidgetItem *renamed = getTreeItemByName(newName)) {
+        m_ui->treeLibs->setCurrentItem(renamed);
+        populateLibraryBrowser(newName);
+    }
 
-    m_properties->remove(key);
-
-    key = getLibraryKeyPrefix() + projName;
-    m_properties->set(key, targetPath);
-
-    setStateChanged();
+    info(tr("Library '%1' renamed to '%2'.").arg(oldName, newName), false);
 }
 
 /*!*******************************************************************************************************************
@@ -7404,14 +7471,9 @@ void MainWindow::on_actionReload_triggered()
 /*!*********************************************************************************************************************
  * \brief Renames the currently selected library.
  *
- * Prompts the user for a new library name using an input dialog. If confirmed,
- * all property keys associated with the selected library are updated to use
- * the new library name prefix.
- *
- * Only internal LibMan property mappings are updated. File system contents
- * (directories and view files) remain unchanged.
- *
- * After successful renaming, the library list is reloaded and the UI is updated.
+ * Prompts for a new name, renames the library folder on disk when its basename
+ * matches the library name, rewrites property keys/paths and wildcards, then
+ * rewrites the open \c .projects file via \c saveProjectFileQuiet.
  **********************************************************************************************************************/
 void MainWindow::renameSelectedLibrary()
 {
@@ -7437,113 +7499,195 @@ void MainWindow::renameSelectedLibrary()
         return;
     }
 
-    if(!updateProjectFileLibraryName(oldLibName, newLibName)) {
-        error("Failed to update project file.", false);
+    QString err;
+    if(!renameLibraryInternal(oldLibName, newLibName, &err)) {
+        error(err.isEmpty() ? tr("Failed to rename library.") : err, false);
         return;
     }
 
-    const QString oldPrefix = getLibraryKeyPrefix() + oldLibName + "/";
-    const QString newPrefix = getLibraryKeyPrefix() + newLibName + "/";
+    m_itemText = newLibName;
+    loadLibraries();
+    applyPdkTreeGrouping();
+    if(QTreeWidgetItem *renamed = getTreeItemByName(newLibName)) {
+        m_ui->treeLibs->setCurrentItem(renamed);
+        populateLibraryBrowser(newLibName);
+    }
 
-    QMap<QString, PropertyItem*> propItems = m_properties->getMap();
-    QList<QString> keysToUpdate;
+    info(tr("Library '%1' renamed to '%2'.").arg(oldLibName, newLibName), false);
+}
 
-    for(auto it = propItems.begin(); it != propItems.end(); ++it) {
-        const QString key = it.key();
-        if(key.startsWith(oldPrefix)) {
-            keysToUpdate << key;
+namespace {
+
+QString rewritePathPrefix(const QString &path,
+                          const QString &oldRoot,
+                          const QString &newRoot)
+{
+    if(path.isEmpty() || oldRoot.isEmpty() || newRoot.isEmpty() || oldRoot == newRoot) {
+        return path;
+    }
+
+    const QString pathFwd = QDir::fromNativeSeparators(path);
+    const QString oldFwd = QDir::cleanPath(QDir::fromNativeSeparators(oldRoot));
+    const QString newFwd = QDir::cleanPath(QDir::fromNativeSeparators(newRoot));
+    if(pathFwd.compare(oldFwd, Qt::CaseInsensitive) == 0) {
+        return QDir::toNativeSeparators(newFwd);
+    }
+    const QString oldPrefix = oldFwd.endsWith(QLatin1Char('/')) ? oldFwd : (oldFwd + QLatin1Char('/'));
+    if(pathFwd.startsWith(oldPrefix, Qt::CaseInsensitive)) {
+        return QDir::toNativeSeparators(newFwd + QLatin1Char('/') + pathFwd.mid(oldPrefix.size()));
+    }
+    return path;
+}
+
+QString rewriteRelativeLibPath(const QString &storedPath,
+                               const QString &oldName,
+                               const QString &newName)
+{
+    if(storedPath.isEmpty() || oldName.isEmpty() || newName.isEmpty()) {
+        return storedPath;
+    }
+
+    QString path = QDir::fromNativeSeparators(storedPath);
+    const QString oldToken = oldName;
+    if(path.compare(oldToken, Qt::CaseInsensitive) == 0) {
+        return QDir::toNativeSeparators(newName);
+    }
+    if(path.startsWith(oldToken + QLatin1Char('/'), Qt::CaseInsensitive)
+       || path.startsWith(oldToken + QLatin1Char('\\'), Qt::CaseInsensitive)) {
+        return QDir::toNativeSeparators(newName + path.mid(oldToken.size()));
+    }
+    return QDir::toNativeSeparators(storedPath);
+}
+
+} // namespace
+
+bool MainWindow::renameLibraryInternal(const QString &oldName,
+                                       const QString &newName,
+                                       QString *errorOut)
+{
+    auto fail = [&](const QString &msg) -> bool {
+        if(errorOut) {
+            *errorOut = msg;
+        }
+        return false;
+    };
+
+    if(oldName.isEmpty() || newName.isEmpty() || oldName == newName) {
+        return fail(tr("Invalid library name."));
+    }
+
+    if(newName.contains(QLatin1Char('/')) || newName.contains(QLatin1Char('\\'))) {
+        return fail(tr("Library name must not contain path separators."));
+    }
+
+    const QMap<QString, QString> existing = getCurrentLibraries();
+    if(existing.contains(newName)) {
+        return fail(tr("Library '%1' already exists.").arg(newName));
+    }
+
+    const QString oldLibPath = getLibraryPath(oldName);
+    if(oldLibPath.isEmpty()) {
+        return fail(tr("Library path for '%1' was not found.").arg(oldName));
+    }
+
+    const QFileInfo oldFi(oldLibPath);
+    QString newLibPath = oldLibPath;
+    const bool folderMatchesName =
+        oldFi.isDir()
+        && oldFi.fileName().compare(oldName, Qt::CaseInsensitive) == 0;
+
+    if(folderMatchesName) {
+        newLibPath = QDir::toNativeSeparators(
+            QDir(oldFi.absolutePath()).filePath(newName));
+        if(QFileInfo::exists(newLibPath)) {
+            return fail(tr("Directory '%1' already exists.").arg(newLibPath));
+        }
+        if(!QDir().rename(oldLibPath, newLibPath)) {
+            return fail(tr("Failed to rename folder:\n%1\nto\n%2")
+                            .arg(oldLibPath, newLibPath));
         }
     }
 
-    for(const QString &oldKey : keysToUpdate) {
-        const QString value = m_properties->get<QString>(oldKey);
+    const QString oldRootKey = getLibraryKeyPrefix() + oldName;
+    const QString newRootKey = getLibraryKeyPrefix() + newName;
+    const QString oldChildPrefix = oldRootKey + QLatin1Char('/');
 
-        QString newKey = oldKey;
-        newKey.replace(oldPrefix, newPrefix);
+    struct Migration {
+        QString key;
+        QString value;
+    };
+    QVector<Migration> migrations;
+    QStringList keysToRemove;
 
-        m_properties->set(newKey, value);
-        m_properties->remove(oldKey);
+    const QMap<QString, PropertyItem*> propItems = m_properties->getMap();
+    for(auto it = propItems.constBegin(); it != propItems.constEnd(); ++it) {
+        const QString key = it.key();
+        if(key != oldRootKey && !key.startsWith(oldChildPrefix)) {
+            continue;
+        }
+
+        keysToRemove << key;
+        QString newKey = newRootKey + key.mid(oldRootKey.size());
+        QString value = m_properties->get<QString>(key);
+        value = rewritePathPrefix(value, oldLibPath, newLibPath);
+        migrations.push_back({newKey, value});
     }
 
-    loadLibraries();
+    for(const QString &key : keysToRemove) {
+        m_properties->remove(key);
+    }
+    for(const Migration &m : migrations) {
+        m_properties->set(m.key, m.value);
+    }
 
-    info(QString("Library '%1' renamed to '%2'.")
-             .arg(oldLibName, newLibName), false);
+    // Directory libraries always keep an explicit root key.
+    if(QFileInfo(newLibPath).isDir()) {
+        setLibraryRootDirectory(newName, newLibPath);
+    }
+
+    for(QPair<QString, QString> &wildcard : m_wildcardDefines) {
+        if(wildcard.first == oldName) {
+            wildcard.first = newName;
+        }
+        wildcard.second = rewriteRelativeLibPath(wildcard.second, oldName, newName);
+        wildcard.second = rewritePathPrefix(wildcard.second, oldLibPath, newLibPath);
+    }
+
+    const QList<QPair<QString, QString>> attaches = getTechLibraryAttaches();
+    for(const QPair<QString, QString> &attach : attaches) {
+        if(attach.first == oldName) {
+            clearTechLibraryAttach(oldName);
+            addTechLibraryAttach(newName, attach.second);
+        } else if(attach.second == oldName) {
+            clearTechLibraryAttach(attach.first);
+            addTechLibraryAttach(attach.first, newName);
+        }
+    }
+
+    if(!m_currentProjFile.isEmpty()) {
+        saveProjectFileQuiet(m_currentProjFile);
+    } else {
+        setStateChanged();
+    }
+
+    return true;
 }
 
 /*!*********************************************************************************************************************
- * \brief Updates library name in the current project file.
+ * \brief Legacy helper: rewrite .projects after in-memory rename.
  *
- * This function scans the loaded project file and replaces all occurrences
- * of the given old library name with the new one inside library definitions
- * (e.g. define("libName", "...")).
- *
- * The file is read entirely, modified in memory, and then rewritten.
- *
- * \param oldName    Original library name to be replaced.
- * \param newName    New library name to assign.
- *
- * \return True if the project file was successfully updated, false otherwise.
+ * Prefer \c renameLibraryInternal, which updates disk + properties and then
+ * rewrites the project file via \c saveProjectFileQuiet.
  **********************************************************************************************************************/
 bool MainWindow::updateProjectFileLibraryName(const QString &oldName,
                                               const QString &newName)
 {
-    if(m_currentProjFile.isEmpty()) {
+    if(m_currentProjFile.isEmpty() || oldName.isEmpty() || newName.isEmpty()) {
         return false;
     }
-
-    QFile file(m_currentProjFile);
-    if(!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
-        error("Failed to open project file for reading.", false);
-        return false;
-    }
-
-    QStringList lines;
-    QTextStream in(&file);
-    while(!in.atEnd()) {
-        lines << in.readLine();
-    }
-    file.close();
-
-    bool changed = false;
-    for(QString &line : lines) {
-        if(line.contains(QString("\"%1\"").arg(oldName))) {
-            line.replace(QString("\"%1\"").arg(oldName),
-                         QString("\"%1\"").arg(newName));
-            changed = true;
-        }
-    }
-
-    if(!changed) {
-        return false;
-    }
-
-    m_ignoreProjectFileChange = true;
-
-    if(m_projFileWatcher) {
-        m_projFileWatcher->removePath(m_currentProjFile);
-    }
-
-    if(!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
-        if(m_projFileWatcher) {
-            m_projFileWatcher->addPath(m_currentProjFile);
-        }
-        m_ignoreProjectFileChange = false;
-        error("Failed to open project file for writing.", false);
-        return false;
-    }
-
-    QTextStream out(&file);
-    for(const QString &line : lines) {
-        out << line << "\n";
-    }
-    file.close();
-
-    if(m_projFileWatcher) {
-        m_projFileWatcher->addPath(m_currentProjFile);
-    }
-
-    m_ignoreProjectFileChange = false;
+    Q_UNUSED(oldName);
+    Q_UNUSED(newName);
+    saveProjectFileQuiet(m_currentProjFile);
     return true;
 }
 
@@ -7594,6 +7738,14 @@ QMap<QString, QStringList> MainWindow::getSupportedViewsByTool() const
 
         if(toolName == QStringLiteral("Layout") && !views.contains(QStringLiteral("layout"))) {
             views << QStringLiteral("layout");
+        }
+        if(toolName == QStringLiteral("Schematic")) {
+            if(!views.contains(QStringLiteral("sch"))) {
+                views << QStringLiteral("sch");
+            }
+            if(!views.contains(QStringLiteral("sym"))) {
+                views << QStringLiteral("sym");
+            }
         }
 
         if(views.isEmpty()) {
@@ -7891,4 +8043,189 @@ void MainWindow::addExistingCell()
     }
 
     importCellViewFile(libName, srcFilePath);
+}
+
+bool MainWindow::directoryContainsConfiguredViews(const QString &dirPath,
+                                                  QStringList *foundViews) const
+{
+    if(foundViews) {
+        foundViews->clear();
+    }
+
+    const QDir libDir(dirPath);
+    if(!libDir.exists()) {
+        return false;
+    }
+
+    QStringList supported = collectSupportedViewSuffixes();
+    for(QString &v : supported) {
+        v = v.trimmed().toLower();
+    }
+    supported.removeAll(QString());
+    if(!supported.contains(QStringLiteral("emsetup"))) {
+        supported << QStringLiteral("emsetup");
+    }
+
+    auto isSupportedView = [&](const QString &viewName) {
+        return supported.contains(viewName.trimmed().toLower());
+    };
+
+    // Depth 1 only: <lib>/<cell>/<view file|*.emsetup>. Stop at the first hit.
+    const QFileInfoList rootDirs =
+        libDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for(const QFileInfo &cellInfo : rootDirs) {
+        if(parseEmSetupIdentity(cellInfo.absoluteFilePath()).valid) {
+            if(foundViews) {
+                *foundViews << QStringLiteral("emsetup");
+            }
+            return true;
+        }
+
+        const QDir cellDir(cellInfo.absoluteFilePath());
+        const QFileInfoList cellEntries =
+            cellDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for(const QFileInfo &entry : cellEntries) {
+            if(entry.isDir()) {
+                if(parseEmSetupIdentity(entry.absoluteFilePath()).valid
+                   || entry.fileName().compare(QStringLiteral("emsetup"), Qt::CaseInsensitive) == 0) {
+                    if(foundViews) {
+                        *foundViews << QStringLiteral("emsetup");
+                    }
+                    return true;
+                }
+                continue;
+            }
+
+            QString groupName;
+            QString viewName;
+            if(!resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)) {
+                continue;
+            }
+            if(!isSupportedView(viewName)) {
+                continue;
+            }
+            if(foundViews) {
+                *foundViews << viewName.trimmed().toLower();
+            }
+            return true;
+        }
+    }
+
+    return false;
+}
+
+/*!*********************************************************************************************************************
+ * \brief Add an existing on-disk library folder to the open project.
+ *
+ * Rejects directories that do not contain any Tool Manager view files (or emsetup
+ * folders). PDK trees are accepted via the same detector as Add New.
+ **********************************************************************************************************************/
+void MainWindow::addExistingLibrary()
+{
+    const QString workDir = getCurrentWorkingDir();
+
+    QFileDialog dlg(this, tr("Choose an existing library directory."), workDir);
+    dlg.setFileMode(QFileDialog::Directory);
+    dlg.setOption(QFileDialog::ShowDirsOnly, true);
+    // Native dialog cannot disable Select Folder based on content; use Qt dialog.
+    dlg.setOption(QFileDialog::DontUseNativeDialog, true);
+    dlg.setLabelText(QFileDialog::Accept, tr("Select Folder"));
+
+    auto selectedDir = [&dlg]() -> QString {
+        const QStringList selected = dlg.selectedFiles();
+        if(!selected.isEmpty()) {
+            return QFileInfo(selected.first()).absoluteFilePath();
+        }
+        return dlg.directory().absolutePath();
+    };
+
+    auto updateAcceptEnabled = [this, &dlg, &selectedDir]() {
+        const QString path = selectedDir();
+        bool enable = directoryContainsConfiguredViews(path);
+        if(!enable) {
+            const QDir d(path);
+            enable = d.exists(QStringLiteral(".door-pdk.json"))
+                || (d.exists(QStringLiteral("libs.ref")) && d.exists(QStringLiteral("libs.tech")));
+        }
+        if(QDialogButtonBox *box = dlg.findChild<QDialogButtonBox *>()) {
+            for(QAbstractButton *button : box->buttons()) {
+                if(box->buttonRole(button) == QDialogButtonBox::AcceptRole) {
+                    button->setEnabled(enable);
+                }
+            }
+        }
+    };
+
+    QObject::connect(&dlg, &QFileDialog::directoryEntered, this,
+                     [&updateAcceptEnabled](const QString &) { updateAcceptEnabled(); });
+    QObject::connect(&dlg, &QFileDialog::currentChanged, this,
+                     [&updateAcceptEnabled](const QString &) { updateAcceptEnabled(); });
+    QTimer::singleShot(0, &dlg, updateAcceptEnabled);
+
+    if(dlg.exec() != QDialog::Accepted) {
+        return;
+    }
+
+    const QString projName = selectedDir();
+    if(projName.isEmpty()) {
+        return;
+    }
+
+    if(tryAddDirectoryAsPdk(projName)) {
+#if QT_VERSION >= 0x050000
+        m_ui->treeLibs->sortByColumn(0, Qt::AscendingOrder);
+#else
+        m_ui->treeLibs->sortByColumn(0);
+#endif
+        return;
+    }
+
+    QStringList foundViews;
+    if(!directoryContainsConfiguredViews(projName, &foundViews)) {
+        const QStringList views = collectSupportedViewSuffixes();
+        error(tr("Folder does not look like a library:\n%1\n\n"
+                 "Need at least one cell subfolder with a configured view file "
+                 "(Tool Manager: %2; emsetup is a directory).")
+                  .arg(QDir::toNativeSeparators(projName),
+                       views.isEmpty() ? tr("(none configured)") : views.join(QStringLiteral(", "))),
+              false);
+        return;
+    }
+
+    const QString libName = QFileInfo(projName).completeBaseName();
+    if(libName.isEmpty()) {
+        error(tr("Could not derive a library name from the folder."), false);
+        return;
+    }
+
+    if(getCurrentLibraries().contains(libName)) {
+        error(tr("Library '%1' is already in the project.").arg(libName), false);
+        return;
+    }
+
+    QTreeWidgetItem *item = new QTreeWidgetItem;
+    item->setText(0, libName);
+    item->setFlags(item->flags() | Qt::ItemIsEditable);
+    m_ui->treeLibs->addTopLevelItem(item);
+
+    setLibraryRootDirectory(libName, projName);
+
+    m_ui->treeLibs->setCurrentItem(item);
+    on_treeLibs_itemClicked(item, 0);
+
+    if(!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    } else {
+        setStateChanged();
+    }
+
+#if QT_VERSION >= 0x050000
+    m_ui->treeLibs->sortByColumn(0, Qt::AscendingOrder);
+#else
+    m_ui->treeLibs->sortByColumn(0);
+#endif
+
+    info(tr("Library '%1' added (views: %2).")
+             .arg(libName, foundViews.join(QStringLiteral(", "))),
+         false);
 }

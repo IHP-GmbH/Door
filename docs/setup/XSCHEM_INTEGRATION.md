@@ -20,7 +20,10 @@ DOOR (Windows)
 |----------------|-------------|------|
 | `schematic` | `*.schematic.room` | Xschem (WSL) |
 | `symbol` | `*.symbol.room` | Xschem (WSL) |
+| `sch` / `sym` | `*.sch` / `*.sym` (native Xschem library) | Xschem (WSL) |
 | `layout` | `*.layout.room` | KLayout (Windows) |
+
+Tool Manager → **Schematic** → **View name(s)** defaults include `sch,sym` so native Xschem library views open without a manual edit. Older installs are migrated on startup.
 
 ## Prerequisites
 

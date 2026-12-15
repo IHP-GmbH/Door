@@ -349,6 +349,22 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
 
     QList<QTreeWidgetItem *> items = m_ui->treeLibs->selectedItems();
     if(items.count()) {
+        QAction *addExisting = new QAction(tr("Add &Existing Cell..."), this);
+        addExisting->setIcon(QIcon(":/icons/view.svg"));
+        addExisting->setStatusTip(tr("Add existing supported cell view."));
+        connect(addExisting, &QAction::triggered, this, &MainWindow::addExistingCell);
+        menu->addAction(addExisting);
+    }
+
+    QAction *addExistingLib = new QAction(tr("Add Existing &Library..."), this);
+    addExistingLib->setIcon(QIcon(":/icons/category.svg"));
+    addExistingLib->setStatusTip(tr(
+        "Add an existing library folder that already contains configured view files "
+        "(Tool Manager suffixes; emsetup is a folder)."));
+    connect(addExistingLib, &QAction::triggered, this, &MainWindow::addExistingLibrary);
+    menu->addAction(addExistingLib);
+
+    if(items.count()) {
         menu->addSeparator();
 
         QAction *copyProj = new QAction(tr("&Copy"), this);
@@ -397,12 +413,6 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
         connect(renameLib, &QAction::triggered, this, &MainWindow::renameSelectedLibrary);
         menu->addAction(renameLib);
         addAction(renameLib);
-
-        QAction *addExisting = new QAction(tr("Add &Existing Cell..."), this);
-        addExisting->setIcon(QIcon(":/icons/view.svg"));
-        addExisting->setStatusTip(tr("Add existing supported cell view."));
-        connect(addExisting, &QAction::triggered, this, &MainWindow::addExistingCell);
-        menu->addAction(addExisting);
 
         menu->addSeparator();
 

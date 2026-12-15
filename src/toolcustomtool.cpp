@@ -29,7 +29,9 @@ void ToolManager::addCustomTool(const QString &toolName)
     auto *viewsLayout = new QHBoxLayout();
     viewsLayout->addWidget(new QLabel(tr("View name(s):"), newTab));
     auto *viewsEdit = new QLineEdit(newTab);
-    viewsEdit->setToolTip(tr("Comma-separated view suffixes handled by this tab, e.g. schematic,symbol,cdl"));
+    viewsEdit->setToolTip(tr(
+        "Comma-separated view suffixes handled by this tab, "
+        "e.g. schematic,symbol,sch,sym,cdl (sch/sym required for native Xschem libraries)"));
     const QString viewsKey = toolName + QStringLiteral("Views");
     if (m_properties->exists(viewsKey)) {
         viewsEdit->setText(m_properties->get<QString>(viewsKey));

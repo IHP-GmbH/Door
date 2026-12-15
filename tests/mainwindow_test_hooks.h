@@ -265,6 +265,36 @@ public:
     {
         w->applyViewTreeIcon(viewItem, viewName);
     }
+
+    static bool directoryContainsConfiguredViews(MainWindow *w,
+                                                 const QString &dirPath,
+                                                 QStringList *foundViews = nullptr)
+    {
+        return w->directoryContainsConfiguredViews(dirPath, foundViews);
+    }
+
+    static QStringList getCurrentGroups(MainWindow *w, const QString &libName)
+    {
+        return w->getCurrentGroups(libName);
+    }
+
+    static QMap<QString, QString> getCurrentLibraries(MainWindow *w)
+    {
+        return w->getCurrentLibraries();
+    }
+
+    static bool renameLibraryInternal(MainWindow *w,
+                                      const QString &oldName,
+                                      const QString &newName,
+                                      QString *errorOut = nullptr)
+    {
+        return w->renameLibraryInternal(oldName, newName, errorOut);
+    }
+
+    static QStringList collectSupportedViewSuffixes(MainWindow *w)
+    {
+        return w->collectSupportedViewSuffixes();
+    }
 };
 
 #endif // MAINWINDOW_TEST_HOOKS_H

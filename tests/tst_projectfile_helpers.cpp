@@ -155,4 +155,101 @@ void ProjectFileHelpersTest::resolveAndDiscoverBranches()
     (void)MainWindowTestHooks::findRepresentativeLibraryFile(&w, QStringLiteral("synth_lib"));
     (void)MainWindowTestHooks::hasWildcardDefineForLibrary(&w, QStringLiteral("synth_lib"));
     (void)MainWindowTestHooks::discoverCellNamesFromDisk(&w, QStringLiteral("missing_lib"));
+
+    // Assistant path resolve: cell folder without a View UI selection.
+    const QString resolvedCellDir =
+        MainWindowTestHooks::resolveCellDirectory(&w, QStringLiteral("synth_lib"),
+                                                  QStringLiteral("mycell"));
+    QVERIFY2(resolvedCellDir.contains(QStringLiteral("mycell")),
+             qPrintable(resolvedCellDir));
+    QString preferredView;
+    const QString preferredPath = MainWindowTestHooks::resolvePreferredViewPath(
+        &w, QStringLiteral("synth_lib"), QStringLiteral("mycell"), &preferredView);
+    QVERIFY(!preferredPath.isEmpty());
+    QVERIFY(preferredView == QStringLiteral("symbol")
+            || preferredView == QStringLiteral("layout")
+            || preferredView == QStringLiteral("schematic"));
+}
+
+/*!*********************************************************************************************************************
+ * \brief Add Existing Library validation (depth-1, first view) + dir-lib groups + folder rename.
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::existingLibraryValidationAndRename()
+{
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString root = td.path();
+
+    // Valid library: <lib>/<cell>/<view> — stop after first view.
+    const QString goodLib = root + QStringLiteral("/GoodLib");
+    QVERIFY(QDir().mkpath(goodLib + QStringLiteral("/cell_a")));
+    QVERIFY(QDir().mkpath(goodLib + QStringLiteral("/empty_cell")));
+    {
+        QFile f(goodLib + QStringLiteral("/cell_a/cell_a.layout.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+    QStringList found;
+    QVERIFY(MainWindowTestHooks::directoryContainsConfiguredViews(&w, goodLib, &found));
+    QCOMPARE(found.size(), 1);
+    QCOMPARE(found.first(), QStringLiteral("layout"));
+
+    // emsetup directory view under a cell.
+    const QString emLib = root + QStringLiteral("/EmLib");
+    QVERIFY(QDir().mkpath(emLib + QStringLiteral("/cap/cap.emsetup")));
+    found.clear();
+    QVERIFY(MainWindowTestHooks::directoryContainsConfiguredViews(&w, emLib, &found));
+    QCOMPARE(found.first(), QStringLiteral("emsetup"));
+
+    // Parent of libraries (views are two dirs deeper) must be rejected.
+    QVERIFY(!MainWindowTestHooks::directoryContainsConfiguredViews(&w, root, nullptr));
+
+    // Cell folder alone (views as direct children) is not a library root.
+    QVERIFY(!MainWindowTestHooks::directoryContainsConfiguredViews(
+        &w, goodLib + QStringLiteral("/cell_a"), nullptr));
+
+    // Empty / junk-only trees are not libraries.
+    const QString junkLib = root + QStringLiteral("/JunkLib");
+    QVERIFY(QDir().mkpath(junkLib + QStringLiteral("/cell_x")));
+    {
+        QFile f(junkLib + QStringLiteral("/cell_x/readme.txt"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("no");
+    }
+    QVERIFY(!MainWindowTestHooks::directoryContainsConfiguredViews(&w, junkLib, nullptr));
+    QVERIFY(!MainWindowTestHooks::directoryContainsConfiguredViews(
+        &w, root + QStringLiteral("/missing"), nullptr));
+
+    // Directory library: getCurrentGroups discovers cells from disk (not only properties).
+    MainWindowTestHooks::setLibraryRootDirectory(&w, QStringLiteral("GoodLib"), goodLib);
+    const QStringList groups = MainWindowTestHooks::getCurrentGroups(&w, QStringLiteral("GoodLib"));
+    QVERIFY2(groups.contains(QStringLiteral("cell_a")), qPrintable(groups.join(QLatin1Char(','))));
+
+    // Rename moves the on-disk folder when basename matches the library name.
+    QString err;
+    QVERIFY(MainWindowTestHooks::renameLibraryInternal(
+        &w, QStringLiteral("GoodLib"), QStringLiteral("RenamedLib"), &err));
+    QVERIFY2(err.isEmpty(), qPrintable(err));
+    const QString renamedPath = root + QStringLiteral("/RenamedLib");
+    QVERIFY(QFileInfo(renamedPath).isDir());
+    QVERIFY(!QFileInfo(goodLib).exists());
+    QCOMPARE(MainWindowTestHooks::getLibraryPath(&w, QStringLiteral("RenamedLib")),
+             QDir::toNativeSeparators(renamedPath));
+    QVERIFY(!MainWindowTestHooks::getCurrentLibraries(&w).contains(QStringLiteral("GoodLib")));
+    QVERIFY(MainWindowTestHooks::getCurrentLibraries(&w).contains(QStringLiteral("RenamedLib")));
+
+    // SchematicViews default/migration: native Xschem .sch/.sym count as library views.
+    const QString schLib = root + QStringLiteral("/SchLib");
+    QVERIFY(QDir().mkpath(schLib + QStringLiteral("/inv")));
+    {
+        QFile f(schLib + QStringLiteral("/inv/inv.sch"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("xschem");
+    }
+    found.clear();
+    QVERIFY(MainWindowTestHooks::directoryContainsConfiguredViews(&w, schLib, &found));
+    QCOMPARE(found.first(), QStringLiteral("sch"));
 }

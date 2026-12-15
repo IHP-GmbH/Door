@@ -17,6 +17,7 @@ private slots:
     void pathAndTechHelpers();
     void saveAndLoadRoundTrip();
     void resolveAndDiscoverBranches();
+    void existingLibraryValidationAndRename();
 };
 
 #endif // TST_PROJECTFILE_HELPERS_H

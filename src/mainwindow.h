@@ -211,6 +211,7 @@ private slots:
     void                                on_viewItemExpanded(QTreeWidgetItem *item);
     void                                renameSelectedLibrary();
     void                                addExistingCell();
+    void                                addExistingLibrary();
     void                                attachTechLibrary();
     void                                detachTechLibrary();
 
@@ -503,6 +504,9 @@ private:
     void                                setupDragAndDrop();
 
     QStringList                         collectSupportedViewSuffixes() const;
+    /*! True if \p dirPath has at least one Tool-Manager view (files) or emsetup dir. */
+    bool                                directoryContainsConfiguredViews(const QString &dirPath,
+                                                                         QStringList *foundViews = nullptr) const;
     bool                                isSupportedViewDrop(const QMimeData *mimeData) const;
     bool                                importCellViewFile(const QString &libName, const QString &srcFilePath);
     bool                                registerCellViewAtPath(const QString &libName,
@@ -675,6 +679,10 @@ private:
     bool                                isLayoutViewTreeItem(QTreeWidgetItem *item) const;
     bool                                updateProjectFileLibraryName(const QString &oldName,
                                                                      const QString &newName);
+    /*! Rename library in properties, on disk (when folder basename matches), wildcards, and .projects. */
+    bool                                renameLibraryInternal(const QString &oldName,
+                                                              const QString &newName,
+                                                              QString *errorOut = nullptr);
 
 private:
     Ui::MainWindow                     *m_ui                   = nullptr;  /*!< Main window UI instance (Qt Designer). */
