@@ -1307,6 +1307,14 @@ void MainWindow::launchSchematicTool(const QString &tool, const QString &viewPat
         env.insert(QStringLiteral("QUCS_PRIMITIVE_LIB"), QStringLiteral("IHP_PDK_nonlinear_components"));
     }
 
+    // Project PDK wins over shell passthrough, as for KLayout. Xschem looks in $PDK_ROOT/$PDK,
+    // so PDK is the PDK folder name, which can differ from the project's PDK name.
+    const QString pdkPath = resolvePdkPath();
+    if(!pdkPath.isEmpty()) {
+        env.insert(QStringLiteral("PDK_ROOT"), QDir::toNativeSeparators(resolvePdkRoot()));
+        env.insert(QStringLiteral("PDK"), QFileInfo(pdkPath).fileName());
+    }
+
     QProcess proc;
     proc.setProcessEnvironment(env);
 
@@ -1356,7 +1364,7 @@ void MainWindow::launchSchematicTool(const QString &tool, const QString &viewPat
                            "ROOM_PRIMITIVE_LIBS_FILE/p:ROOM_PRIMITIVE_LIBS/p:ROOM_PRIMITIVE_LIB/p:"
                            "LIBMAN_TECH_LIBRARY/u:XSCHEM_PRIMITIVE_CACHE/p:COMMONDB_ROOT/p:ROOM_ROOT/p:"
                            "XSCHEM_OPEN_CORE/p:XSCHEM_OPEN_ROOM/p:XSCHEM_OPEN_FILE/p:"
-                           "PDK_ROOT/u:PDK/u:XSCHEM_NETLIST_DIR/u"));
+                           "PDK_ROOT/pu:PDK/u:XSCHEM_NETLIST_DIR/u"));
             proc.setProcessEnvironment(env);
             const QString wslWorkDir = toWslPath(workDir);
             const QString wslView = toWslPath(absViewPath);
