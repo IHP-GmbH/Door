@@ -1684,7 +1684,16 @@ void MainWindow::onLogAnchorClicked(const QUrl &url)
  **********************************************************************************************************************/
 void MainWindow::openLayoutFileInKLayout(const QString &layoutPath, const QString &cellName)
 {
-    m_klayoutTools.setLaunchPdk(resolvePdkRoot(), resolvePdkName());
+    // PDK_ROOT/PDK for KLayout come only from the project-bound tech (Projects → Add PDK),
+    // not from the shell or Tool Manager.
+    const QString pdkRoot = resolvePdkRoot();
+    const QString pdkName = resolvePdkName();
+    if(pdkRoot.isEmpty() || pdkName.isEmpty()) {
+        info(tr("No technology PDK in this project — KLayout PCells (SG13_dev) will not load. "
+                "Add the Open-PDK folder via Projects → Add New…"),
+             false);
+    }
+    m_klayoutTools.setLaunchPdk(pdkRoot, pdkName);
     m_klayoutTools.openLayoutFile(getToolByView(QStringLiteral("gds")), layoutPath, cellName, m_currentProjFile);
 }
 

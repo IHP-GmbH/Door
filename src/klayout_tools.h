@@ -73,12 +73,16 @@ private:
                                  const QStringList &args,
                                  const QString &scriptPath);
     void logXorProcessOutput(const QString &text);
+    /*! Stop Door's KLayout -rr server so the next start can apply a new PDK env. */
+    void stopServer();
 
     qint64  m_serverPid      = 0;
     QString m_cmdFile;
     QString m_serverScript;
     QString m_launchPdkRoot; /*!< Injected as PDK_ROOT when non-empty (Door#11). */
     QString m_launchPdkName; /*!< Injected as PDK when non-empty (Door#11). */
+    QString m_serverPdkRoot; /*!< PDK_ROOT applied when the current server was started. */
+    QString m_serverPdkName; /*!< PDK name applied when the current server was started. */
 };
 
 #endif // KLAYOUT_TOOLS_H

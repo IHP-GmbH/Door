@@ -93,11 +93,11 @@ Forwarded for PDK / user config (Door#11):
 
 | Variable | Source |
 |----------|--------|
-| `KLAYOUT_HOME` | Passthrough from the session that started Door (if set) |
-| `KLAYOUT_PATH` | Same passthrough |
-| `PDK_ROOT` / `PDK` | If the Door project has a loaded technology PDK (**Projects → Add New…** on the Open-PDK tech folder), Door injects these from that PDK (`resolvePdkRoot` / `resolvePdkName`). Otherwise passthrough from the session env if set |
+| `KLAYOUT_HOME` | Passthrough if set; otherwise Door defaults to `%USERPROFILE%\KLayout` / `~/.klayout` when a project PDK is bound |
+| `PDK_ROOT` / `PDK` | **Only from the Door project** — technology PDK added via **Projects → Add New…** (`resolvePdkRoot` / `resolvePdkName`). Not taken from the shell |
+| `KLAYOUT_PATH` | `$KLAYOUT_HOME;$PDK_ROOT/$PDK/libs.tech/klayout` (+ `…/klayout/tech` when present — IHP DRC/LVS menu macros) |
 
-Door does not invent `KLAYOUT_HOME` / `KLAYOUT_PATH`. Set them in the shell/desktop session (or use a Layout-tool wrapper) the same way you would when starting KLayout from a terminal.
+Add `ihp-sg13g2` (or the Open-PDK tech folder) to the project; Door then sets `PDK_ROOT`/`PDK`/`KLAYOUT_PATH` for the Layout tool. No external `export PDK_ROOT` required.
 
 ## Troubleshooting
 
@@ -105,6 +105,8 @@ Door does not invent `KLAYOUT_HOME` / `KLAYOUT_PATH`. Set them in the shell/desk
 |---------|--------|
 | KLayout does not start | **Layout** tool path in Tool Manager; executable exists |
 | PDK scripts cannot find PDK | Add the tech folder via **Projects → Add New…**, or export `PDK_ROOT`/`PDK` before starting Door |
+| No SG13_dev PCells | Bind Open-PDK tech; restart KLayout from Door (needs `libs.tech/klayout` on `KLAYOUT_PATH` + autorun bootstrap) |
+| No **SG13G2 PDK** menu (DRC/LVS) | Per IHP docs: `KLAYOUT_PATH` must include both `libs.tech/klayout` and `libs.tech/klayout/tech` (Door sets both). Restart KLayout; check Tools→Technologies `sg13g2` base path is the project PDK, not a stale `%USERPROFILE%\KLayout` copy |
 | Custom `~`-replacement / plugins missing | Export `KLAYOUT_HOME` (and optionally `KLAYOUT_PATH`) before starting Door |
 | File opens but wrong/empty cell | Group name may not exist in file; expand layout tree once so hierarchy cache is warm |
 | `*.layout.room` not recognized | mroom streamer not installed in KLayout |

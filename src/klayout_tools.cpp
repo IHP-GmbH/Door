@@ -274,6 +274,25 @@ bool isProcessAlive(qint64 pid)
 #endif
 }
 
+void terminateProcess(qint64 pid)
+{
+    if(pid <= 0) {
+        return;
+    }
+#ifdef Q_OS_UNIX
+    kill(static_cast<pid_t>(pid), SIGTERM);
+#elif defined(Q_OS_WIN)
+    HANDLE handle = OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(pid));
+    if(!handle) {
+        return;
+    }
+    TerminateProcess(handle, 1);
+    CloseHandle(handle);
+#else
+    Q_UNUSED(pid);
+#endif
+}
+
 QStringList discoverKLayoutLibraryDirs(const QString &toolDir)
 {
     QStringList dirs;
@@ -357,12 +376,9 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         "XDG_DATA_DIRS",
         "XDG_CONFIG_HOME",
         "QT_QPA_PLATFORM",
-        // Door#11: user/session PDK + KLayout config (same as a terminal-started KLayout).
-        // PDK_ROOT/PDK may be overridden below when the Door project has a loaded PDK.
+        // KLAYOUT_HOME: optional user config dir. PDK_ROOT/PDK/KLAYOUT_PATH are set by Door
+        // from the project-bound Open-PDK (not inherited from the shell).
         "KLAYOUT_HOME",
-        "KLAYOUT_PATH",
-        "PDK_ROOT",
-        "PDK",
         // Do NOT passthrough PYTHONPATH / LD_LIBRARY_PATH: Door's own run wrapper puts
         // door/dist-bundle Qt (+ python) on those paths; inheriting them makes KLayout load
         // Door's libQt5Core and die with Qt_5.15*_PRIVATE_API mismatches vs /usr/lib64.
@@ -447,12 +463,45 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
     // the project path makes KLayout try to parse Door syntax (pdk(...)) and can break -rr startup.
     Q_UNUSED(projectFile);
 
-    // Project PDK wins over shell passthrough so plugins/scripts match Door's bound tech.
+    // Door owns Open-PDK env for the child KLayout: only from the project-bound tech.
     if(!pdkRoot.isEmpty()) {
         env.insert(QStringLiteral("PDK_ROOT"), QDir::toNativeSeparators(pdkRoot));
     }
     if(!pdkName.isEmpty()) {
         env.insert(QStringLiteral("PDK"), pdkName);
+    }
+
+    // Open-PDK (IHP): KLAYOUT_PATH=$KLAYOUT_HOME:$…/libs.tech/klayout:$…/libs.tech/klayout/tech
+    //   klayout/     → technology .lyt/.lyp + python PCells (SG13_dev)
+    //   klayout/tech → DRC/LVS/filler menu macros (tech/macros/*.lym); IHP docs require both.
+    if(!pdkRoot.isEmpty() && !pdkName.isEmpty()) {
+        const QString pdkKlayout = QDir::cleanPath(
+            QDir(pdkRoot).filePath(pdkName + QStringLiteral("/libs.tech/klayout")));
+        if(QDir(pdkKlayout).exists()) {
+            if(!env.contains(QStringLiteral("KLAYOUT_HOME"))
+               || env.value(QStringLiteral("KLAYOUT_HOME")).trimmed().isEmpty()) {
+#ifdef Q_OS_WIN
+                const QString home = QDir::toNativeSeparators(
+                    QDir::homePath() + QStringLiteral("/KLayout"));
+#else
+                const QString home = QDir::homePath() + QStringLiteral("/.klayout");
+#endif
+                env.insert(QStringLiteral("KLAYOUT_HOME"), home);
+            }
+
+            const QChar sep = QDir::listSeparator();
+            QStringList parts;
+            const QString home = env.value(QStringLiteral("KLAYOUT_HOME"));
+            if(!home.isEmpty()) {
+                parts << home;
+            }
+            parts << QDir::toNativeSeparators(pdkKlayout);
+            const QString pdkTech = QDir::cleanPath(pdkKlayout + QStringLiteral("/tech"));
+            if(QDir(pdkTech).exists()) {
+                parts << QDir::toNativeSeparators(pdkTech);
+            }
+            env.insert(QStringLiteral("KLAYOUT_PATH"), parts.join(sep));
+        }
     }
 
     return env;
@@ -513,6 +562,32 @@ void KLayoutTools::setLaunchPdk(const QString &pdkRoot, const QString &pdkName)
 {
     m_launchPdkRoot = pdkRoot.trimmed();
     m_launchPdkName = pdkName.trimmed();
+}
+
+void KLayoutTools::stopServer()
+{
+    qint64 pid = m_serverPid;
+    if(!m_cmdFile.isEmpty()) {
+        const qint64 alivePid = readKLayoutAlivePid(klayoutAliveFilePath(m_cmdFile));
+        if(alivePid > 0) {
+            pid = alivePid;
+        }
+        QFile::remove(klayoutAliveFilePath(m_cmdFile));
+    }
+    if(pid > 0) {
+        terminateProcess(pid);
+        // Brief wait so the next startDetached is not racing the dying process.
+        for(int i = 0; i < 20 && isProcessAlive(pid); ++i) {
+            QThread::msleep(50);
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 20);
+        }
+        if(isProcessAlive(pid)) {
+            terminateProcess(pid);
+        }
+    }
+    m_serverPid = 0;
+    m_serverPdkRoot.clear();
+    m_serverPdkName.clear();
 }
 
 /*!*******************************************************************************************************************
@@ -640,14 +715,25 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
         return false;
     }
 
+    // PDK_ROOT/KLAYOUT_PATH are process env — an already-running server cannot pick up a
+    // newly bound project PDK. Restart when Door's launch PDK differs from the server's.
     if(isServerRunning()) {
-        if(!m_cmdFile.isEmpty()) {
-            const qint64 alivePid = readKLayoutAlivePid(klayoutAliveFilePath(m_cmdFile));
-            if(isProcessAlive(alivePid)) {
-                m_serverPid = alivePid;
+        const bool pdkChanged =
+            m_launchPdkRoot.compare(m_serverPdkRoot, Qt::CaseInsensitive) != 0
+            || m_launchPdkName.compare(m_serverPdkName, Qt::CaseInsensitive) != 0;
+        if(!pdkChanged) {
+            if(!m_cmdFile.isEmpty()) {
+                const qint64 alivePid = readKLayoutAlivePid(klayoutAliveFilePath(m_cmdFile));
+                if(isProcessAlive(alivePid)) {
+                    m_serverPid = alivePid;
+                }
             }
+            return true;
         }
-        return true;
+        emit info(tr("Restarting KLayout to apply project PDK (%1 / %2)…")
+                      .arg(m_launchPdkName.isEmpty() ? QStringLiteral("(none)") : m_launchPdkName,
+                           m_launchPdkRoot.isEmpty() ? QStringLiteral("(none)") : m_launchPdkRoot));
+        stopServer();
     }
 
     m_serverPid = 0;
@@ -727,9 +813,17 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
     }
 
     m_serverPid = pid;
+    m_serverPdkRoot = m_launchPdkRoot;
+    m_serverPdkName = m_launchPdkName;
 
     // Emit immediately so Messages shows progress on double-click — not only after .alive.
     emit info(QStringLiteral("Starting KLayout server: %1").arg(cmdLine));
+    if(!m_launchPdkRoot.isEmpty()) {
+        emit info(QStringLiteral("KLayout PDK: %1  PDK_ROOT=%2  KLAYOUT_PATH=%3")
+                      .arg(m_launchPdkName,
+                           env.value(QStringLiteral("PDK_ROOT")),
+                           env.value(QStringLiteral("KLAYOUT_PATH"))));
+    }
     QCoreApplication::processEvents(QEventLoop::AllEvents, 50);
 
     // Require the server script's alive file — process PID alone is not enough:
@@ -930,7 +1024,10 @@ QString KLayoutTools::createServerScript(const QString &cmdFile) const
         R"(# -*- coding: utf-8 -*-
 import pya
 import os
+import sys
 import json
+import importlib
+import traceback
 
 CMD_FILE = )" << pyRaw(cmdFile) << R"(
 ALIVE_FILE = CMD_FILE + ".alive"
@@ -941,6 +1038,101 @@ def _touch_alive():
             f.write(str(os.getpid()))
     except Exception:
         pass
+
+def _bootstrap_open_pdk_pcells():
+    # Door sets PDK_ROOT/PDK from the project. Tech .lyt/.lyp load via KLAYOUT_PATH, but
+    # tech/pymacros/autorun.lym often does not run under klayout -rr. Replay the PDK's own
+    # autorun (or discover *_pycell_lib packages) — no PDK-specific package names here.
+    import re
+    import pkgutil
+    import io
+
+    # pypreprocessor (IHP PCells) reads sys.stdin/out.encoding at import time.
+    # Windows GUI klayout.exe (and redirected -rr) often leave those streams None,
+    # which aborts autorun and leaves only Basic in Libraries.
+    def _ensure_stdio(stream_name):
+        stream = getattr(sys, stream_name, None)
+        if stream is not None and getattr(stream, "encoding", None):
+            return
+        try:
+            setattr(sys, stream_name, io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
+        except Exception:
+            pass
+    for _name in ("stdin", "stdout", "stderr"):
+        _ensure_stdio(_name)
+
+    pdk_root = (os.environ.get("PDK_ROOT") or "").strip()
+    pdk = (os.environ.get("PDK") or "").strip()
+    if not pdk_root or not pdk:
+        return
+
+    klayout_dir = os.path.join(pdk_root, pdk, "libs.tech", "klayout")
+    py_dir = os.path.join(klayout_dir, "python")
+    api_dir = os.path.join(py_dir, "pycell4klayout-api", "source", "python")
+    for p in (api_dir, py_dir):
+        if os.path.isdir(p) and p not in sys.path:
+            sys.path.insert(0, p)
+
+    def _append_path(path):
+        path = os.path.abspath(path)
+        if os.path.isdir(path) and path not in sys.path:
+            sys.path.append(path)
+
+    loaded = []
+
+    # 1) Preferred: run the PDK's tech/pymacros/autorun.lym Python body (Open-PDK convention).
+    #    __file__ is set to the .lym path so relative imports/paths match KLayout's autorun.
+    autorun_lym = os.path.join(klayout_dir, "tech", "pymacros", "autorun.lym")
+    if os.path.isfile(autorun_lym):
+        try:
+            with open(autorun_lym, "r", encoding="utf-8") as f:
+                xml = f.read()
+            m = re.search(r"<text>(.*?)</text>", xml, re.DOTALL | re.IGNORECASE)
+            if m:
+                code = m.group(1)
+                ns = {
+                    "__name__": "__door_pdk_autorun__",
+                    "__file__": autorun_lym,
+                    "sys": sys,
+                    "os": os,
+                    "pkgutil": pkgutil,
+                    "importlib": importlib,
+                }
+                exec(compile(code, autorun_lym, "exec"), ns, ns)
+                loaded.append("autorun.lym")
+        except Exception as ex:
+            print("Door: PDK autorun.lym failed:", ex)
+            traceback.print_exc()
+
+    # 2) Fallback: import every Python package under libs.tech/klayout/python that looks like
+    #    a PCell library (*_pycell_lib), skipping API/support trees.
+    skip = {
+        "pycell4klayout-api",
+        "pypreprocessor",
+        "import_netlist",
+        "__pycache__",
+    }
+    if os.path.isdir(py_dir):
+        for finder, name, ispkg in pkgutil.iter_modules([py_dir]):
+            if not ispkg or name in skip:
+                continue
+            if not (name.endswith("_pycell_lib") or name.endswith("_pycells")):
+                continue
+            if name in sys.modules:
+                continue
+            try:
+                importlib.import_module(name)
+                loaded.append(name)
+            except Exception as ex:
+                print("Door: PCell package %s failed:" % name, ex)
+                traceback.print_exc()
+
+    if loaded:
+        print("Door: Open-PDK PCells OK (%s):" % ", ".join(loaded), list(pya.Library.library_names()))
+    else:
+        print("Door: no Open-PDK PCell packages found under", py_dir)
+
+_bootstrap_open_pdk_pcells()
 
 _app = pya.Application.instance()
 _mw  = _app.main_window() if _app is not None else None
