@@ -246,6 +246,11 @@ public:
         return w->isSchematicLikeView(viewName);
     }
 
+    static void launchSchematicTool(MainWindow *w, const QString &tool, const QString &viewPath)
+    {
+        w->launchSchematicTool(tool, viewPath);
+    }
+
     static bool createNewFile(MainWindow *w, const QString &fileName)
     {
         return w->createNewFile(fileName);
