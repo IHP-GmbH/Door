@@ -1002,7 +1002,8 @@ run_self_test() {
     fail=1
   fi
   # Door#21: both repair_installed_tool and install_one must call repair_xschem_user_rc.
-  _n_user_rc="$(grep -c 'repair_xschem_user_rc "\$prefix"' "$0" || true)"
+  # Call sites only (not comments / function definition).
+  _n_user_rc="$(grep -cE '^[[:space:]]*repair_xschem_user_rc[[:space:]]+"\$prefix"' "$0" || true)"
   if [[ "${_n_user_rc}" -ge 2 ]]; then
     echo "OK: repair_xschem_user_rc used on install and update (Door#21, n=${_n_user_rc})"
   else
