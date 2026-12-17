@@ -478,6 +478,88 @@ void ProjectFileHelpersTest::saveCollapsesDirectoryLibraryDefines()
 }
 
 /*!*********************************************************************************************************************
+ * \brief Door#23: GDS/OAS-only cells must remain after Save collapses to define(lib, dir) and reopen.
+ *
+ * Repro from the issue: per-file defines → Save → one directory define → reload → both cells listed.
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::gdsOnlyCellSurvivesSaveReopen()
+{
+    QTemporaryDir projTd;
+    QVERIFY(projTd.isValid());
+    const QString projDir = projTd.path();
+    const QString mylib = projDir + QStringLiteral("/mylib");
+    QVERIFY(QDir().mkpath(mylib + QStringLiteral("/cell_gds")));
+    QVERIFY(QDir().mkpath(mylib + QStringLiteral("/cell_oas")));
+    QVERIFY(QDir().mkpath(mylib + QStringLiteral("/cell_room")));
+    {
+        QFile f(mylib + QStringLiteral("/cell_gds/cell_gds.gds"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("gds");
+    }
+    {
+        QFile f(mylib + QStringLiteral("/cell_oas/cell_oas.oas"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("oas");
+    }
+    {
+        QFile f(mylib + QStringLiteral("/cell_room/cell_room.layout.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+
+    const QString projFile = projDir + QStringLiteral("/t.projects");
+    {
+        QFile f(projFile);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        QTextStream out(&f);
+        out << "define(\"mylib\", \"mylib/cell_gds/cell_gds.gds\");\n";
+        out << "define(\"mylib\", \"mylib/cell_oas/cell_oas.oas\");\n";
+        out << "define(\"mylib\", \"mylib/cell_room/cell_room.layout.room\");\n";
+    }
+
+    MainWindow w1(QString(), QString(), nullptr);
+    w1.setAttribute(Qt::WA_DontShowOnScreen, true);
+    MainWindowTestHooks::loadProjectFile(&w1, projFile);
+
+    const QList<QPair<QString, QString>> entries = MainWindowTestHooks::getCurrentProjectEntries(&w1);
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.first().first, QStringLiteral("mylib"));
+    QVERIFY2(QFileInfo(entries.first().second).isDir(), qPrintable(entries.first().second));
+
+    const QString savedProj = projDir + QStringLiteral("/t_saved.projects");
+    QVERIFY(MainWindowTestHooks::saveProjectEntriesToFile(&w1, savedProj, entries, false));
+    {
+        QFile saved(savedProj);
+        QVERIFY(saved.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString text = QString::fromUtf8(saved.readAll());
+        QVERIFY2(text.contains(QStringLiteral("define(\"mylib\"")), qPrintable(text));
+        QVERIFY2(!text.contains(QStringLiteral("cell_gds.gds")), qPrintable(text));
+        QVERIFY2(!text.contains(QStringLiteral("cell_room.layout.room")), qPrintable(text));
+    }
+
+    // Fresh window = File → Open after Save (Volker's second session).
+    MainWindow w2(QString(), QString(), nullptr);
+    w2.setAttribute(Qt::WA_DontShowOnScreen, true);
+    MainWindowTestHooks::loadProjectFile(&w2, savedProj);
+
+    const QStringList cells =
+        MainWindowTestHooks::discoverCellNamesFromDisk(&w2, QStringLiteral("mylib"));
+    QVERIFY2(cells.contains(QStringLiteral("cell_gds")), qPrintable(cells.join(QLatin1Char(','))));
+    QVERIFY2(cells.contains(QStringLiteral("cell_oas")), qPrintable(cells.join(QLatin1Char(','))));
+    QVERIFY2(cells.contains(QStringLiteral("cell_room")), qPrintable(cells.join(QLatin1Char(','))));
+
+    QCOMPARE(MainWindowTestHooks::discoverViewNamesFromDisk(&w2, QStringLiteral("mylib"),
+                                                            QStringLiteral("cell_gds")),
+             QStringList{QStringLiteral("gds")});
+    QCOMPARE(MainWindowTestHooks::discoverViewNamesFromDisk(&w2, QStringLiteral("mylib"),
+                                                            QStringLiteral("cell_oas")),
+             QStringList{QStringLiteral("oas")});
+    QVERIFY(MainWindowTestHooks::discoverViewNamesFromDisk(&w2, QStringLiteral("mylib"),
+                                                           QStringLiteral("cell_room"))
+                .contains(QStringLiteral("layout")));
+}
+
+/*!*********************************************************************************************************************
  * \brief A missing or non-executable schematic tool is reported with its path and the setting to fix.
  **********************************************************************************************************************/
 void ProjectFileHelpersTest::missingSchematicToolNamesPathAndSetting()

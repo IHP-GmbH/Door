@@ -21,6 +21,7 @@ private slots:
     void techRoomFromPdkAttach();
     void schematicToolGetsProjectPdk();
     void saveCollapsesDirectoryLibraryDefines();
+    void gdsOnlyCellSurvivesSaveReopen(); //!< Door#23 regression
     void missingSchematicToolNamesPathAndSetting();
 };
 
