@@ -200,6 +200,128 @@ QString CoreImportService::destinationCorePath(const QString &libraryRoot,
     return roomViewFilePath(cellDirPath, cellName, viewName);
 }
 
+QString CoreImportService::ensureLayoutRoomFromNative(const QString &libraryName,
+                                                      const QString &cellName,
+                                                      const QString &nativeSourcePath,
+                                                      Format format,
+                                                      bool overwriteIfStale,
+                                                      QString *errorMessage) const
+{
+    if (!m_mainWindow) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Internal error: main window is not available.");
+        }
+        return {};
+    }
+    if (libraryName.trimmed().isEmpty() || cellName.trimmed().isEmpty()) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Library and cell name are required.");
+        }
+        return {};
+    }
+    if (format != Format::Gds && format != Format::Oas) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("ensureLayoutRoomFromNative supports GDS/OAS only.");
+        }
+        return {};
+    }
+
+    const QFileInfo sourceInfo(nativeSourcePath);
+    if (!sourceInfo.exists() || !sourceInfo.isFile()) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Source layout does not exist:\n%1").arg(nativeSourcePath);
+        }
+        return {};
+    }
+
+    QString libraryRoot = libraryRootPath(libraryName);
+    if (libraryRoot.isEmpty()) {
+        if (m_mainWindow->getCurrentProjectFile().isEmpty()) {
+            if (errorMessage) {
+                *errorMessage =
+                    QStringLiteral("Failed to resolve library path for '%1'.").arg(libraryName);
+            }
+            return {};
+        }
+        libraryRoot = QFileInfo(m_mainWindow->getCurrentProjectFile()).absoluteDir().absolutePath();
+        m_mainWindow->setLibraryRootDirectory(libraryName, libraryRoot);
+    }
+
+    const QString cellDirPath = QDir(libraryRoot).filePath(cellName);
+    if (!QDir().mkpath(cellDirPath)) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Failed to create cell directory '%1'.").arg(cellDirPath);
+        }
+        return {};
+    }
+
+    const QString destinationPath = destinationCorePath(libraryRoot, cellName, QStringLiteral("layout"));
+    const QFileInfo destInfo(destinationPath);
+    if (destInfo.exists() && destInfo.isFile() && destInfo.size() > 0) {
+        if (!overwriteIfStale || destInfo.lastModified() >= sourceInfo.lastModified()) {
+            return destInfo.absoluteFilePath();
+        }
+    }
+
+    const QString converterPath = findCoreConverterExecutable(converterBaseName(format));
+    if (converterPath.isEmpty()) {
+        if (errorMessage) {
+            *errorMessage =
+                QStringLiteral(
+                    "Converter '%1' was not found next to DOOR.\n"
+                    "EM setup needs a *.layout.room for Palace (gds2palace); OAS has no oas2palace.")
+                    .arg(converterBaseName(format));
+        }
+        return {};
+    }
+
+    if (destInfo.exists() && !QFile::remove(destinationPath)) {
+        if (errorMessage) {
+            *errorMessage =
+                QStringLiteral("Failed to replace stale layout.room:\n%1").arg(destinationPath);
+        }
+        return {};
+    }
+
+    QStringList arguments;
+    if (format == Format::Gds) {
+        arguments << QStringLiteral("--all-cells")
+                  << QDir::toNativeSeparators(sourceInfo.absoluteFilePath())
+                  << QDir::toNativeSeparators(destinationPath);
+    } else {
+        arguments << QDir::toNativeSeparators(sourceInfo.absoluteFilePath())
+                  << QDir::toNativeSeparators(destinationPath);
+    }
+
+    QString conversionError;
+    if (!runConverter(converterPath, arguments, &conversionError)) {
+        QFile::remove(destinationPath);
+        if (errorMessage) {
+            *errorMessage = conversionError;
+        }
+        return {};
+    }
+    if (!QFileInfo::exists(destinationPath)) {
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Converter finished but output file is missing:\n%1")
+                                .arg(destinationPath);
+        }
+        return {};
+    }
+
+    if (!m_mainWindow->registerCellViewAtPath(libraryName, cellName, QStringLiteral("layout"),
+                                             destinationPath)) {
+        if (errorMessage) {
+            *errorMessage =
+                QStringLiteral("Conversion succeeded but registration in the project failed:\n%1")
+                    .arg(destinationPath);
+        }
+        return {};
+    }
+
+    return QFileInfo(destinationPath).absoluteFilePath();
+}
+
 CoreImportService::ImportItemResult CoreImportService::importOne(Format format,
                                                                  const QString &libraryName,
                                                                  const QString &sourcePath,

@@ -3189,6 +3189,22 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
         }
         emstudio = resolveToolLaunchPath(emstudio);
         if(!modelPath.isEmpty() && !emstudio.isEmpty() && QFileInfo::exists(emstudio)) {
+            // Door #17: GDS/OAS → *.layout.room before EMStudio (Palace needs GDS;
+            // no oas2palace). Shows CIW status — large layouts can take a while.
+            const QString libName = getCurrentLibraryName();
+            const QString cellName = getCurrentGroupName();
+            if (!libName.isEmpty() && !cellName.isEmpty()) {
+                QString prepErr;
+                if (!prepareEmSetupModelLayoutRoom(modelPath, libName, cellName, &prepErr)
+                    && !prepErr.isEmpty()) {
+                    // Still launch: model may already point at a usable relative GDS.
+                    info(tr("EM setup: could not ensure layout.room (%1); "
+                            "launching EMStudio anyway.")
+                             .arg(prepErr),
+                         false);
+                }
+            }
+
             QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
             const QString roomToGds =
                 findCoreConverterExecutable(QStringLiteral("room_to_gds"));
