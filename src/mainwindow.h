@@ -552,6 +552,15 @@ private:
     void                                applyViewTreeIcon(QTreeWidgetItem *viewItem, const QString &viewName) const;
     QString                             preferredLayoutPathForEmSetup(const QString &libName,
                                                                       const QString &cellName) const;
+    /*! Door #17: ensure *.layout.room for EM (convert GDS/OAS via ROOM converters). */
+    QString                             ensureLayoutRoomForEmSetup(const QString &libName,
+                                                                   const QString &cellName,
+                                                                   QString *errorMsg = nullptr);
+    /*! Insert/update layout_room in model.py before launching EMStudio. */
+    bool                                prepareEmSetupModelLayoutRoom(const QString &modelPath,
+                                                                      const QString &libName,
+                                                                      const QString &cellName,
+                                                                      QString *errorMsg = nullptr);
     QString                             writeEmSetupModelTemplate(const QString &modelPath,
                                                                   const QString &cellName,
                                                                   const QString &layoutPath,

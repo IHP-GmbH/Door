@@ -51,6 +51,20 @@ public:
                                           const LogCallback &logCallback = {},
                                           const QString &preferredCellName = {}) const;
 
+    /*! Convert a native GDS/OAS file into ``<cell>.layout.room`` and register it.
+     *
+     * Used by EM setup (Door #17): Palace/gds2palace needs GDS, and there is no
+     * oas2palace — ROOM is the interchange, then EMStudio runs ``room_to_gds``.
+     * Returns the absolute ``*.layout.room`` path, or empty on failure.
+     * When \p overwriteIfStale is true and the ROOM file exists but is older than
+     * \p nativeSourcePath, the converter is run again. */
+    QString ensureLayoutRoomFromNative(const QString &libraryName,
+                                       const QString &cellName,
+                                       const QString &nativeSourcePath,
+                                       Format format,
+                                       bool overwriteIfStale = true,
+                                       QString *errorMessage = nullptr) const;
+
 private:
     ImportItemResult importOne(Format format,
                                  const QString &libraryName,

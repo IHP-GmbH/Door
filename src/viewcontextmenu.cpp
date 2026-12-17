@@ -915,8 +915,27 @@ void MainWindow::addNewEmSetupView()
         return;
     }
 
-    const QString layoutPath = preferredLayoutPathForEmSetup(libName, groupName);
+    // Door #17: Palace/gds2palace needs GDS; OAS has no oas2palace. Prefer ROOM
+    // (convert GDS/OAS → *.layout.room); EMStudio then room_to_gds on Run.
     QString err;
+    QString layoutPath = ensureLayoutRoomForEmSetup(libName, groupName, &err);
+    if (layoutPath.isEmpty()) {
+        const QString native = preferredLayoutPathForEmSetup(libName, groupName);
+        const QString lower = QFileInfo(native).fileName().toLower();
+        if (!native.isEmpty()
+            && (lower.endsWith(QLatin1String(".gds")) || lower.endsWith(QLatin1String(".gdsii")))) {
+            // Converter missing: still point model at the real GDS (relative path).
+            layoutPath = native;
+            err.clear();
+        } else {
+            error(err.isEmpty()
+                      ? tr("No layout/GDS/OAS view to attach to EM setup for %1/%2.")
+                            .arg(libName, groupName)
+                      : err,
+                  false);
+            return;
+        }
+    }
     if (writeEmSetupModelTemplate(modelPath, groupName, layoutPath, &err).isEmpty()) {
         error(err.isEmpty() ? tr("Failed to write EM setup model.") : err, false);
         return;
@@ -970,6 +989,149 @@ QString MainWindow::preferredLayoutPathForEmSetup(const QString &libName,
     return {};
 }
 
+QString MainWindow::ensureLayoutRoomForEmSetup(const QString &libName,
+                                               const QString &cellName,
+                                               QString *errorMsg)
+{
+    const QString layoutPath = getViewPath(libName, cellName, QStringLiteral("layout"));
+    const QString gdsPath = getViewPath(libName, cellName, QStringLiteral("gds"));
+    const QString oasPath = getViewPath(libName, cellName, QStringLiteral("oas"));
+
+    auto usable = [](const QString &p) {
+        return !p.isEmpty() && QFileInfo::exists(p) && QFileInfo(p).isFile();
+    };
+
+    QString native;
+    CoreImportService::Format format = CoreImportService::Format::Gds;
+    if (usable(gdsPath) && usable(oasPath)) {
+        if (QFileInfo(oasPath).lastModified() > QFileInfo(gdsPath).lastModified()) {
+            native = oasPath;
+            format = CoreImportService::Format::Oas;
+        } else {
+            native = gdsPath;
+            format = CoreImportService::Format::Gds;
+        }
+    } else if (usable(gdsPath)) {
+        native = gdsPath;
+        format = CoreImportService::Format::Gds;
+    } else if (usable(oasPath)) {
+        native = oasPath;
+        format = CoreImportService::Format::Oas;
+    }
+
+    if (usable(layoutPath)) {
+        if (native.isEmpty()
+            || QFileInfo(layoutPath).lastModified() >= QFileInfo(native).lastModified()) {
+            return QFileInfo(layoutPath).absoluteFilePath();
+        }
+    } else if (native.isEmpty()) {
+        if (errorMsg) {
+            *errorMsg = tr("No layout, GDS, or OAS view for %1/%2.").arg(libName, cellName);
+        }
+        return {};
+    }
+
+    const QFileInfo nativeFi(native);
+    const qint64 bytes = nativeFi.size();
+    QString sizeHint;
+    if (bytes >= 1024 * 1024) {
+        sizeHint = tr(" (%1 MiB)").arg(QString::number(bytes / (1024.0 * 1024.0), 'f', 1));
+    } else if (bytes >= 1024) {
+        sizeHint = tr(" (%1 KiB)").arg(QString::number(bytes / 1024.0, 'f', 0));
+    }
+    info(tr("EM setup: converting %1%2 → *.layout.room for %3/%4 "
+            "(large layouts can take a while)…")
+             .arg(nativeFi.fileName(), sizeHint, libName, cellName),
+         false);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QApplication::processEvents(QEventLoop::ExcludeUserInputEvents);
+
+    QString convertErr;
+    CoreImportService importer(this);
+    const QString roomPath =
+        importer.ensureLayoutRoomFromNative(libName, cellName, native, format, true, &convertErr);
+
+    QApplication::restoreOverrideCursor();
+    if (roomPath.isEmpty()) {
+        if (errorMsg) {
+            *errorMsg = convertErr;
+        }
+        error(convertErr.isEmpty()
+                  ? tr("EM setup: conversion to *.layout.room failed for %1.")
+                        .arg(nativeFi.fileName())
+                  : convertErr,
+              false);
+        return {};
+    }
+    info(tr("EM setup: layout.room ready:\n%1")
+             .arg(QDir::toNativeSeparators(roomPath)),
+         false);
+    return roomPath;
+}
+
+bool MainWindow::prepareEmSetupModelLayoutRoom(const QString &modelPath,
+                                               const QString &libName,
+                                               const QString &cellName,
+                                               QString *errorMsg)
+{
+    QString convertErr;
+    const QString roomPath = ensureLayoutRoomForEmSetup(libName, cellName, &convertErr);
+    if (roomPath.isEmpty()) {
+        // GDS-only fallback: leave model as-is if it already points at a real GDS;
+        // OAS still requires conversion (no oas2palace).
+        if (errorMsg) {
+            *errorMsg = convertErr;
+        }
+        return false;
+    }
+
+    QFile f(modelPath);
+    if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        if (errorMsg) {
+            *errorMsg = tr("Cannot read EM setup model:\n%1").arg(modelPath);
+        }
+        return false;
+    }
+    QString body = QString::fromUtf8(f.readAll());
+    f.close();
+
+    const QDir modelDir = QFileInfo(modelPath).absoluteDir();
+    QString rel = QDir::fromNativeSeparators(modelDir.relativeFilePath(roomPath));
+    if (rel.isEmpty()) {
+        rel = QDir::fromNativeSeparators(QFileInfo(roomPath).absoluteFilePath());
+    }
+    rel.replace(QLatin1Char('\\'), QLatin1Char('/'));
+    rel.replace(QStringLiteral("\""), QStringLiteral("\\\""));
+    const QString layoutLine = QStringLiteral("layout_room = \"%1\"").arg(rel);
+
+    QRegularExpression re(
+        QStringLiteral(R"(^[ \t]*layout_room[ \t]*=[ \t]*['\"][^'\"]*['\"].*$)"),
+        QRegularExpression::MultilineOption);
+    if (re.match(body).hasMatch()) {
+        body.replace(re, layoutLine);
+    } else {
+        QRegularExpression gdsRe(
+            QStringLiteral(R"(^[ \t]*gds_filename[ \t]*=)"),
+            QRegularExpression::MultilineOption);
+        const QRegularExpressionMatch m = gdsRe.match(body);
+        if (m.hasMatch()) {
+            body.insert(m.capturedStart(), layoutLine + QLatin1Char('\n'));
+        } else {
+            body.prepend(layoutLine + QLatin1Char('\n'));
+        }
+    }
+
+    if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+        if (errorMsg) {
+            *errorMsg = tr("Cannot update EM setup model:\n%1").arg(modelPath);
+        }
+        return false;
+    }
+    f.write(body.toUtf8());
+    f.close();
+    return true;
+}
+
 QString MainWindow::writeEmSetupModelTemplate(const QString &modelPath,
                                               const QString &cellName,
                                               const QString &layoutPath,
@@ -987,6 +1149,7 @@ QString MainWindow::writeEmSetupModelTemplate(const QString &modelPath,
     // layout_room is the ROOM source for EMStudio's Layout File field (converted on Run).
     QString gdsStem = cellName.trimmed();
     QString layoutRoomLine;
+    QString gdsLiteral;
     const QDir modelDir = QFileInfo(modelPath).absoluteDir();
     if (!layoutPath.isEmpty()) {
         QString rel = QDir::fromNativeSeparators(modelDir.relativeFilePath(layoutPath));
@@ -1006,13 +1169,25 @@ QString MainWindow::writeEmSetupModelTemplate(const QString &modelPath,
             if (!base.isEmpty())
                 gdsStem = base;
         } else if (lower.endsWith(QLatin1String(".gds")) || lower.endsWith(QLatin1String(".gdsii"))) {
+            // Door #17: keep the real relative GDS path (do not invent ./name.gds).
             gdsStem = QFileInfo(layoutPath).completeBaseName();
+            gdsLiteral = QStringLiteral("\"%1\"").arg(rel);
+        } else if (lower.endsWith(QLatin1String(".oas"))
+                   || lower.endsWith(QLatin1String(".oasis"))
+                   || lower.endsWith(QLatin1String(".oas.gz"))) {
+            if (errorMsg) {
+                *errorMsg = tr(
+                    "OAS layout cannot be used directly for EM setup (no oas2palace).\n"
+                    "Convert to *.layout.room first (oas_to_room).");
+            }
+            return {};
         }
     }
     if (gdsStem.isEmpty())
         gdsStem = QFileInfo(modelPath).completeBaseName();
     gdsStem.replace(QStringLiteral("\""), QStringLiteral("\\\""));
-    const QString gdsLiteral = QStringLiteral("\"./%1.gds\"").arg(gdsStem);
+    if (gdsLiteral.isEmpty())
+        gdsLiteral = QStringLiteral("\"./%1.gds\"").arg(gdsStem);
 
     // LibMan group name often differs from the GDS/ROOM top cell (e.g. cascode vs
     // Cascode_DegInd_...). Prefer the richest matching top from the layout file.
