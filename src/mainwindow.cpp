@@ -1684,14 +1684,19 @@ void MainWindow::onLogAnchorClicked(const QUrl &url)
  **********************************************************************************************************************/
 void MainWindow::openLayoutFileInKLayout(const QString &layoutPath, const QString &cellName)
 {
-    // PDK_ROOT/PDK for KLayout come only from the project-bound tech (Projects → Add PDK),
-    // not from the shell or Tool Manager.
+    // Project PDK wins; without it KLayout keeps shell PDK_ROOT/PDK/KLAYOUT_PATH (Door#24).
     const QString pdkRoot = resolvePdkRoot();
     const QString pdkName = resolvePdkName();
     if(pdkRoot.isEmpty() || pdkName.isEmpty()) {
-        info(tr("No technology PDK in this project — KLayout PCells (SG13_dev) will not load. "
-                "Add the Open-PDK folder via Projects → Add New…"),
-             false);
+        const QProcessEnvironment sys = QProcessEnvironment::systemEnvironment();
+        if(sys.value(QStringLiteral("PDK_ROOT")).trimmed().isEmpty()
+           || sys.value(QStringLiteral("PDK")).trimmed().isEmpty()) {
+            info(tr("No technology PDK in this project (and none in the shell) — "
+                    "KLayout PCells (SG13_dev) will not load. "
+                    "Add the Open-PDK folder via Projects → Add New…, "
+                    "or export PDK_ROOT/PDK before starting Door."),
+                 false);
+        }
     }
     m_klayoutTools.setLaunchPdk(pdkRoot, pdkName);
     m_klayoutTools.openLayoutFile(getToolByView(QStringLiteral("gds")), layoutPath, cellName, m_currentProjFile);

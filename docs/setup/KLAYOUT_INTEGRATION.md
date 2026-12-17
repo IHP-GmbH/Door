@@ -89,15 +89,15 @@ Cell resolution matches open-layout rules (selected hierarchy cell, else preferr
 
 Door starts KLayout with a **scrubbed** process environment (`buildKLayoutLaunchEnvironment` in `src/klayout_tools.cpp`): only an allowlist is copied from Door’s own process. That avoids inheriting Door’s `PYTHONPATH` / `LD_LIBRARY_PATH` (Door’s bundled Qt would otherwise break KLayout).
 
-Forwarded for PDK / user config (Door#11):
+Forwarded for PDK / user config (Door#11 / #24):
 
 | Variable | Source |
 |----------|--------|
 | `KLAYOUT_HOME` | Passthrough if set; otherwise Door defaults to `%USERPROFILE%\KLayout` / `~/.klayout` when a project PDK is bound |
-| `PDK_ROOT` / `PDK` | **Only from the Door project** — technology PDK added via **Projects → Add New…** (`resolvePdkRoot` / `resolvePdkName`). Not taken from the shell |
-| `KLAYOUT_PATH` | `$KLAYOUT_HOME;$PDK_ROOT/$PDK/libs.tech/klayout` (+ `…/klayout/tech` when present — IHP DRC/LVS menu macros) |
+| `PDK_ROOT` / `PDK` | **Project wins** when a technology PDK is added via **Projects → Add New…**. If the project has no PDK, Door passes through the shell values |
+| `KLAYOUT_PATH` | With a project PDK: `$KLAYOUT_HOME;$PDK_ROOT/$PDK/libs.tech/klayout` (+ `…/klayout/tech` when present — IHP DRC/LVS menu macros), then any **extra** folders from the shell's `KLAYOUT_PATH`. Without a project PDK: shell `KLAYOUT_PATH` as-is |
 
-Add `ihp-sg13g2` (or the Open-PDK tech folder) to the project; Door then sets `PDK_ROOT`/`PDK`/`KLAYOUT_PATH` for the Layout tool. No external `export PDK_ROOT` required.
+Add `ihp-sg13g2` (or the Open-PDK tech folder) to the project for a self-contained Layout launch. Or export `PDK_ROOT`/`PDK` (and optionally `KLAYOUT_PATH`) before starting Door when the project has no PDK.
 
 ## Troubleshooting
 
