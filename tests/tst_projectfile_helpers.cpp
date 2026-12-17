@@ -14,6 +14,36 @@
 
 #include <QtTest/QtTest>
 
+namespace {
+
+/*! Sets an environment variable for one test and restores the old value when it goes out of scope. */
+class ScopedEnv
+{
+public:
+    ScopedEnv(const char *name, const QByteArray &value)
+        : m_name(name), m_wasSet(qEnvironmentVariableIsSet(name)), m_old(qgetenv(name))
+    {
+        qputenv(name, value);
+    }
+    ~ScopedEnv()
+    {
+        if(m_wasSet) {
+            qputenv(m_name, m_old);
+        } else {
+            qunsetenv(m_name);
+        }
+    }
+    ScopedEnv(const ScopedEnv &) = delete;
+    ScopedEnv &operator=(const ScopedEnv &) = delete;
+
+private:
+    const char *m_name;
+    bool m_wasSet;
+    QByteArray m_old;
+};
+
+} // namespace
+
 /*!*********************************************************************************************************************
  * \brief Ensures fixtures under tests/data are available.
  **********************************************************************************************************************/
@@ -304,6 +334,59 @@ void ProjectFileHelpersTest::techRoomFromPdkAttach()
         MainWindowTestHooks::resolveTechLibraryCorePath(&w, QStringLiteral("ihp-sg13g2"));
     QVERIFY(!summary.isEmpty());
     QVERIFY(summary != QStringLiteral("(not found)"));
+}
+
+/*!*********************************************************************************************************************
+ * \brief Schematic tools get PDK_ROOT and PDK from the project's PDK, over the shell's values, like KLayout.
+ *        PDK is the PDK folder name, so $PDK_ROOT/$PDK exists even when the project names the PDK differently.
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::schematicToolGetsProjectPdk()
+{
+#ifdef Q_OS_WIN
+    QSKIP("Fake tool is a shell script.");
+#else
+    const ScopedEnv shellPdkRoot("PDK_ROOT", "/elsewhere");
+    const ScopedEnv shellPdk("PDK", "other-pdk");
+
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString pdkRoot = td.path() + QStringLiteral("/ihp-sg13g2");
+    QVERIFY(QDir().mkpath(pdkRoot + QStringLiteral("/libs.ref/sg13g2_pr/gds")));
+    QVERIFY(QDir().mkpath(pdkRoot + QStringLiteral("/libs.tech/xschem")));
+    DoorPdkInfo pdk = loadDoorPdk(pdkRoot, QStringLiteral("sg13g2"));
+    QVERIFY2(pdk.ok, qPrintable(pdk.error));
+    QString err;
+    QVERIFY2(MainWindowTestHooks::registerLoadedPdk(&w, pdk, &err), qPrintable(err));
+
+    const QString view = td.path() + QStringLiteral("/inv.schematic.room");
+    {
+        QFile f(view);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+
+    // Fake tool records the environment it was started with.
+    const QString envFile = td.path() + QStringLiteral("/tool.env");
+    const QString tool = td.path() + QStringLiteral("/fake-tool.sh");
+    {
+        QFile f(tool);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        f.write(QStringLiteral("#!/bin/sh\nenv > '%1.tmp' && mv '%1.tmp' '%1'\n").arg(envFile).toUtf8());
+    }
+    QVERIFY(QFile::setPermissions(tool, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+
+    MainWindowTestHooks::launchSchematicTool(&w, tool, view);
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(envFile), 10000);
+
+    QFile f(envFile);
+    QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QStringList lines = QString::fromUtf8(f.readAll()).split(QLatin1Char('\n'));
+    QVERIFY2(lines.contains(QStringLiteral("PDK_ROOT=") + td.path()), qPrintable(lines.join(QLatin1Char('\n'))));
+    QVERIFY2(lines.contains(QStringLiteral("PDK=ihp-sg13g2")), qPrintable(lines.join(QLatin1Char('\n'))));
+#endif
 }
 
 /*!*********************************************************************************************************************
