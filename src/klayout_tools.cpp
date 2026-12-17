@@ -376,8 +376,9 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         "XDG_DATA_DIRS",
         "XDG_CONFIG_HOME",
         "QT_QPA_PLATFORM",
-        // KLAYOUT_HOME: optional user config dir. PDK_ROOT/PDK/KLAYOUT_PATH are set by Door
-        // from the project-bound Open-PDK (not inherited from the shell).
+        // KLAYOUT_HOME: always passthrough when set (user config / plugins).
+        // PDK_ROOT / PDK / KLAYOUT_PATH: not listed here — set below from the project PDK
+        // when bound, otherwise fall back to the shell (Door#11 / #24).
         "KLAYOUT_HOME",
         // Do NOT passthrough PYTHONPATH / LD_LIBRARY_PATH: Door's own run wrapper puts
         // door/dist-bundle Qt (+ python) on those paths; inheriting them makes KLayout load
@@ -463,17 +464,50 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
     // the project path makes KLayout try to parse Door syntax (pdk(...)) and can break -rr startup.
     Q_UNUSED(projectFile);
 
-    // Door owns Open-PDK env for the child KLayout: only from the project-bound tech.
+    const QString shellPdkRoot = parent.value(QStringLiteral("PDK_ROOT")).trimmed();
+    const QString shellPdk = parent.value(QStringLiteral("PDK")).trimmed();
+    const QString shellKlayoutPath = parent.value(QStringLiteral("KLAYOUT_PATH")).trimmed();
+
+    // Project-bound Open-PDK wins; without it, keep the shell values (Door#11 / #24).
     if(!pdkRoot.isEmpty()) {
         env.insert(QStringLiteral("PDK_ROOT"), QDir::toNativeSeparators(pdkRoot));
+    } else if(!shellPdkRoot.isEmpty()) {
+        env.insert(QStringLiteral("PDK_ROOT"), QDir::toNativeSeparators(shellPdkRoot));
     }
     if(!pdkName.isEmpty()) {
         env.insert(QStringLiteral("PDK"), pdkName);
+    } else if(!shellPdk.isEmpty()) {
+        env.insert(QStringLiteral("PDK"), shellPdk);
     }
 
     // Open-PDK (IHP): KLAYOUT_PATH=$KLAYOUT_HOME:$…/libs.tech/klayout:$…/libs.tech/klayout/tech
     //   klayout/     → technology .lyt/.lyp + python PCells (SG13_dev)
     //   klayout/tech → DRC/LVS/filler menu macros (tech/macros/*.lym); IHP docs require both.
+    // Append unique folders from the shell's KLAYOUT_PATH so custom plugin dirs survive.
+    auto appendUniquePathParts = [](QStringList *parts, const QString &raw) {
+        if(!parts || raw.trimmed().isEmpty()) {
+            return;
+        }
+        const QChar sep = QDir::listSeparator();
+        const QStringList extras = raw.split(sep, Qt::SkipEmptyParts);
+        for(const QString &extra : extras) {
+            const QString norm = QDir::toNativeSeparators(QDir::cleanPath(extra.trimmed()));
+            if(norm.isEmpty()) {
+                continue;
+            }
+            bool seen = false;
+            for(const QString &existing : *parts) {
+                if(QDir::cleanPath(existing).compare(QDir::cleanPath(norm), Qt::CaseInsensitive) == 0) {
+                    seen = true;
+                    break;
+                }
+            }
+            if(!seen) {
+                parts->append(norm);
+            }
+        }
+    };
+
     if(!pdkRoot.isEmpty() && !pdkName.isEmpty()) {
         const QString pdkKlayout = QDir::cleanPath(
             QDir(pdkRoot).filePath(pdkName + QStringLiteral("/libs.tech/klayout")));
@@ -500,8 +534,13 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
             if(QDir(pdkTech).exists()) {
                 parts << QDir::toNativeSeparators(pdkTech);
             }
+            appendUniquePathParts(&parts, shellKlayoutPath);
             env.insert(QStringLiteral("KLAYOUT_PATH"), parts.join(sep));
+        } else if(!shellKlayoutPath.isEmpty()) {
+            env.insert(QStringLiteral("KLAYOUT_PATH"), shellKlayoutPath);
         }
+    } else if(!shellKlayoutPath.isEmpty()) {
+        env.insert(QStringLiteral("KLAYOUT_PATH"), shellKlayoutPath);
     }
 
     return env;
