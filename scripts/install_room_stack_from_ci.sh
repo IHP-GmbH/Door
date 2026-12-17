@@ -1862,9 +1862,15 @@ repair_klayout_run_env() {
   [[ -n "$run_sh" && -f "$run_sh" ]] || return 0
   bundle="$(cd "$(dirname "$run_sh")" && pwd)"
 
+  # Launcher must set PYTHONHOME; if the bundle ships libruby (Door#20), also RUBYLIB.
+  local need_ruby_env=0
+  if ls "$bundle/lib"/libruby*.so* >/dev/null 2>&1 || [[ -d "$bundle/ruby" ]]; then
+    need_ruby_env=1
+  fi
   if grep -q 'PYTHONPATH=.*pymod' "$run_sh" 2>/dev/null \
       && grep -q 'LD_LIBRARY_PATH="$DIR:$DIR/lib' "$run_sh" 2>/dev/null \
-      && grep -q 'KLAYOUT_PYTHONHOME' "$run_sh" 2>/dev/null; then
+      && grep -q 'KLAYOUT_PYTHONHOME' "$run_sh" 2>/dev/null \
+      && { [[ "$need_ruby_env" -eq 0 ]] || grep -q 'RUBYLIB' "$run_sh" 2>/dev/null; }; then
     info "KLayout launcher env OK ($run_sh)"
   else
     info "Repairing KLayout launcher env in $run_sh"
@@ -1887,6 +1893,16 @@ fi
 if [[ -d "$DIR/pymod" ]]; then
   export PYTHONPATH="$DIR/pymod${PYTHONPATH:+:$PYTHONPATH}"
 fi
+# Bundled Ruby for rba / IHP DRC-LVS (Door#20 — host Ruby SONAME may differ).
+if [[ -z "${RUBYLIB:-}" && -d "$DIR/ruby/lib" ]]; then
+  _rl=""
+  for _d in "$DIR/ruby/lib/ruby"/[0-9]* "$DIR/ruby/lib"/*/ruby/[0-9]*; do
+    [[ -d "$_d" ]] || continue
+    _rl="${_rl:+$_rl:}$_d"
+  done
+  [[ -n "$_rl" ]] && export RUBYLIB="$_rl"
+  unset _rl _d
+fi
 cd "$DIR"
 exec "$DIR/klayout" "$@"
 EOF
@@ -1896,7 +1912,10 @@ EOF
   if [[ ! -d "$bundle/pymod" ]]; then
     echo "WARNING: $bundle/pymod missing — install a KLayout CI build with Python/pya (post-668aba96)." >&2
   fi
-  if [[ ! -d "$bundle/python" ]] || ! compgen -G "$bundle/python/lib/python"/[0-9]*.[0-9]*/encodings >/dev/null; then
+  # Door#9 path is python/lib/python3.12/... (no slash after "python"); also accept lib64.
+  if [[ ! -d "$bundle/python" ]] \
+      || { ! compgen -G "$bundle/python/lib/python"[0-9]*.[0-9]*/encodings >/dev/null \
+           && ! compgen -G "$bundle/python/lib64/python"[0-9]*.[0-9]*/encodings >/dev/null; }; then
     echo "WARNING: $bundle/python stdlib missing — KLayout scripts need a rebuild that ships PYTHONHOME (Door#9)." >&2
     echo "WARNING: On Ubuntu 26.04+, reinstall klayout from a post-fix CI artifact, or install python3.12 matching the bundle." >&2
   else
@@ -1918,6 +1937,15 @@ EOF
       info "KLayout Python smoke OK ($run_sh -b)"
     fi
     rm -f "$smoke" "$err"
+  fi
+
+  # Door#20: ubuntu24 KLayout links libruby-3.2; Ubuntu 26.04 hosts only ship 3.3.
+  if [[ -x "$bundle/klayout" ]] && ldd "$bundle/klayout" 2>/dev/null | grep -q libruby; then
+    if ! ls "$bundle/lib"/libruby*.so* >/dev/null 2>&1; then
+      echo "WARNING: klayout needs libruby but $bundle/lib has none — reinstall from a post-Door#20 CI artifact." >&2
+    else
+      info "KLayout bundled libruby OK"
+    fi
   fi
 }
 
