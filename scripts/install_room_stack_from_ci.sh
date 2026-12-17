@@ -1001,6 +1001,13 @@ run_self_test() {
     echo "FAIL: missing repair_xschem_user_rc / room_sourced_user_xschemrc" >&2
     fail=1
   fi
+  # Door#21: fresh install_one xschem path must call repair_xschem_user_rc (not only --update).
+  if grep -A8 'repair_xschem_run_env "\$prefix"' "$0" | grep -q 'repair_xschem_user_rc'; then
+    echo "OK: install_one xschem calls repair_xschem_user_rc (Door#21)"
+  else
+    echo "FAIL: install_one xschem missing repair_xschem_user_rc (Door#21)" >&2
+    fail=1
+  fi
   if grep -q 'repair_xschem_payload_var' "$0"; then
     echo "OK: installer repairs truncated room_payload_dir in xschemrc"
   else
@@ -1971,10 +1978,23 @@ PY
 
 # Door#12: --rcfile skips ~/.xschem/xschemrc; prepend a source of the user file
 # so personal prefs apply while ROOM settings in the rest of the rc still win.
+# Prefer the rc next to xschem-run.sh (--rcfile target), not share/xschem/xschemrc
+# which find(1) may return first (Door#21).
 repair_xschem_user_rc() {
   local prefix="$1"
-  local rc
-  rc="$(find "$prefix" -type f -name xschemrc 2>/dev/null | head -n1 || true)"
+  local rc="" run
+  run="$(find_exec "$prefix" xschem-run.sh 2>/dev/null || true)"
+  if [[ -n "$run" && -f "$(dirname "$run")/xschemrc" ]]; then
+    rc="$(cd "$(dirname "$run")" && pwd)/xschemrc"
+  elif [[ -f "$prefix/xschemrc" ]]; then
+    rc="$(cd "$prefix" && pwd)/xschemrc"
+  else
+    # Fallback: skip stock share/xschem/xschemrc when possible.
+    rc="$(find "$prefix" -type f -name xschemrc ! -path '*/share/xschem/*' 2>/dev/null | head -n1 || true)"
+    if [[ -z "$rc" ]]; then
+      rc="$(find "$prefix" -type f -name xschemrc 2>/dev/null | head -n1 || true)"
+    fi
+  fi
   [[ -n "$rc" && -f "$rc" ]] || return 0
   repair_xschem_payload_var "$prefix" || true
   if grep -q 'room_sourced_user_xschemrc' "$rc" 2>/dev/null; then
@@ -2136,6 +2156,8 @@ install_one() {
         || die "xschem binary not found under $prefix"
       patch_run_script_symlink_safe "$exe"
       repair_xschem_run_env "$prefix"
+      # Door#21: also after a fresh download (not only repair_installed_tool / --update).
+      repair_xschem_user_rc "$prefix"
       repair_xschem_integrations "$prefix"
       exe="$(find_exec "$prefix" xschem-run.sh xschem)" \
         || die "xschem binary not found under $prefix"
