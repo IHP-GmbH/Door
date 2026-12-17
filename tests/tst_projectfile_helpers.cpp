@@ -181,12 +181,27 @@ void ProjectFileHelpersTest::resolveAndDiscoverBranches()
     QVERIFY(MainWindowTestHooks::saveProjectEntriesToFile(&w, projFile, entries, false));
     MainWindowTestHooks::loadProjectFile(&w, projFile);
 
-    (void)MainWindowTestHooks::discoverCellNamesFromDisk(&w, QStringLiteral("synth_lib"));
-    (void)MainWindowTestHooks::discoverViewNamesFromDisk(&w, QStringLiteral("synth_lib"),
-                                                         QStringLiteral("mycell"));
+    {
+        // Door#23: dir-lib discovery must list GDS-only cells (Tool Manager views, not *.room only).
+        const QString gdsOnlyDir = libRoot + QStringLiteral("/cell_gds");
+        QVERIFY(QDir().mkpath(gdsOnlyDir));
+        {
+            QFile f(gdsOnlyDir + QStringLiteral("/cell_gds.gds"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("gds");
+        }
+        const QStringList cells =
+            MainWindowTestHooks::discoverCellNamesFromDisk(&w, QStringLiteral("synth_lib"));
+        QVERIFY2(cells.contains(QStringLiteral("mycell")), qPrintable(cells.join(QLatin1Char(','))));
+        QVERIFY2(cells.contains(QStringLiteral("cell_gds")), qPrintable(cells.join(QLatin1Char(','))));
+        const QStringList gdsViews = MainWindowTestHooks::discoverViewNamesFromDisk(
+            &w, QStringLiteral("synth_lib"), QStringLiteral("cell_gds"));
+        QVERIFY2(gdsViews.contains(QStringLiteral("gds")), qPrintable(gdsViews.join(QLatin1Char(','))));
+    }
+
+    (void)MainWindowTestHooks::discoverCellNamesFromDisk(&w, QStringLiteral("missing_lib"));
     (void)MainWindowTestHooks::findRepresentativeLibraryFile(&w, QStringLiteral("synth_lib"));
     (void)MainWindowTestHooks::hasWildcardDefineForLibrary(&w, QStringLiteral("synth_lib"));
-    (void)MainWindowTestHooks::discoverCellNamesFromDisk(&w, QStringLiteral("missing_lib"));
 
     // Assistant path resolve: cell folder without a View UI selection.
     const QString resolvedCellDir =

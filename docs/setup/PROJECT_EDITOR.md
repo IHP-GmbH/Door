@@ -84,6 +84,8 @@ define("ihp_sg13g2", "sg13g2_stdcell/sg13g2_stdcell/sg13g2_stdcell.schematic.roo
 
 Saving from the main window (**File → Save**, `Ctrl+S`) still works and writes the same `define(...)` list from the in-memory library registry.
 
+When Save collapses a library to a single directory `define("Lib","dir")`, cells are rediscovered from disk using **Tool Manager** view names (plus `emsetup`) — including native `.gds` / `.oas` / `.lstr`, not only `*.room` (Door#23).
+
 ## What happens on Save
 
 1. Rows with **both** Library and Path filled are written to the project file.

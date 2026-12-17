@@ -529,6 +529,19 @@ QStringList MainWindow::discoverCellNamesFromDisk(const QString &libraryName) co
         return cells;
     }
 
+    // Same source as Add Existing Library / Tool Manager (Door#23): not *.room only.
+    QStringList supported = collectSupportedViewSuffixes();
+    for(QString &v : supported) {
+        v = v.trimmed().toLower();
+    }
+    supported.removeAll(QString());
+    if(!supported.contains(QStringLiteral("emsetup"))) {
+        supported << QStringLiteral("emsetup");
+    }
+    auto isSupportedView = [&](const QString &viewName) {
+        return supported.contains(viewName.trimmed().toLower());
+    };
+
     const QFileInfoList subDirs = libDir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     for(const QFileInfo &subDir : subDirs) {
         const QString cellName = subDir.fileName();
@@ -537,18 +550,30 @@ QStringList MainWindow::discoverCellNamesFromDisk(const QString &libraryName) co
         }
 
         const QDir cellDir(subDir.absoluteFilePath());
-        const QStringList cores = cellDir.entryList(QStringList() << QStringLiteral("*.room"), QDir::Files);
-        for(const QString &coreName : cores) {
-            QString groupName;
-            QString viewName;
-            const QString corePath = cellDir.filePath(coreName);
-            if(!resolveCellViewFromPath(corePath, &groupName, &viewName)) {
+        const QFileInfoList entries =
+            cellDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for(const QFileInfo &entry : entries) {
+            if(entry.isDir()) {
+                if(parseEmSetupIdentity(entry.absoluteFilePath()).valid
+                   || entry.fileName().compare(QStringLiteral("emsetup"), Qt::CaseInsensitive) == 0) {
+                    if(isSupportedView(QStringLiteral("emsetup"))) {
+                        cells.append(cellName);
+                        break;
+                    }
+                }
                 continue;
             }
-            if(groupName == cellName) {
-                cells.append(cellName);
-                break;
+
+            QString groupName;
+            QString viewName;
+            if(!resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)) {
+                continue;
             }
+            if(groupName != cellName || !isSupportedView(viewName)) {
+                continue;
+            }
+            cells.append(cellName);
+            break;
         }
     }
 
@@ -571,39 +596,56 @@ QStringList MainWindow::discoverViewNamesFromDisk(const QString &libraryName,
         return views;
     }
 
-    const QFileInfoList coreFiles = cellDir.entryInfoList(QStringList() << QStringLiteral("*.room"),
-                                                          QDir::Files,
-                                                          QDir::Name);
-    for(const QFileInfo &coreFile : coreFiles) {
+    QStringList supported = collectSupportedViewSuffixes();
+    for(QString &v : supported) {
+        v = v.trimmed().toLower();
+    }
+    supported.removeAll(QString());
+    if(!supported.contains(QStringLiteral("emsetup"))) {
+        supported << QStringLiteral("emsetup");
+    }
+    auto isSupportedView = [&](const QString &viewName) {
+        return supported.contains(viewName.trimmed().toLower());
+    };
+
+    const QFileInfoList entries =
+        cellDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for(const QFileInfo &entry : entries) {
+        if(entry.isDir()) {
+            QString groupName;
+            QString viewName;
+            if(resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)
+               && groupName == cellName
+               && isEmSetupViewName(viewName)
+               && isSupportedView(viewName)
+               && !views.contains(viewName)) {
+                views << viewName;
+            }
+            continue;
+        }
+
         QString groupName;
         QString viewName;
-        if(resolveCellViewFromPath(coreFile.absoluteFilePath(), &groupName, &viewName)
-           && groupName == cellName
-           && !viewName.isEmpty()
-           && !views.contains(viewName)) {
+        if(!resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)) {
+            continue;
+        }
+        if(groupName != cellName || viewName.isEmpty() || !isSupportedView(viewName)) {
+            continue;
+        }
+        if(!views.contains(viewName)) {
             views << viewName;
         }
     }
 
-    const QFileInfoList emDirs = cellDir.entryInfoList(QStringList() << QStringLiteral("*.emsetup"),
-                                                       QDir::Dirs | QDir::NoDotAndDotDot,
-                                                       QDir::Name);
-    for (const QFileInfo &emDir : emDirs) {
-        QString groupName;
-        QString viewName;
-        if (resolveCellViewFromPath(emDir.absoluteFilePath(), &groupName, &viewName)
-            && groupName == cellName
-            && isEmSetupViewName(viewName)
-            && !views.contains(viewName)) {
-            views << viewName;
+    // Explicit <cell>.<suffix> for Tool Manager views (covers odd casings / missed scans).
+    for(const QString &suffix : supported) {
+        if(suffix == QLatin1String("emsetup") || suffix == QLatin1String("layout")
+           || suffix == QLatin1String("schematic") || suffix == QLatin1String("symbol")
+           || suffix == QLatin1String("emmodel")) {
+            continue;
         }
-    }
-
-    // Common layout suffixes beside ROOM (directory libraries).
-    for (const QString &suffix : {QStringLiteral("gds"), QStringLiteral("oas"), QStringLiteral("lstr"),
-                                  QStringLiteral("cdl"), QStringLiteral("spice")}) {
         const QString candidate = cellDir.filePath(cellName + QLatin1Char('.') + suffix);
-        if (QFileInfo::exists(candidate) && !views.contains(suffix)) {
+        if(QFileInfo::exists(candidate) && !views.contains(suffix)) {
             views << suffix;
         }
     }
