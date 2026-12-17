@@ -21,6 +21,7 @@ private slots:
     void techRoomFromPdkAttach();
     void schematicToolGetsProjectPdk();
     void saveCollapsesDirectoryLibraryDefines();
+    void missingSchematicToolNamesPathAndSetting();
 };
 
 #endif // TST_PROJECTFILE_HELPERS_H

@@ -17,6 +17,7 @@
 #include <QSet>
 #include <QDirIterator>
 #include <QDateTime>
+#include <QStandardPaths>
 
 #ifdef Q_OS_WIN
 #  include <windows.h>
@@ -1249,10 +1250,22 @@ void MainWindow::launchSchematicTool(const QString &tool, const QString &viewPat
         absToolPath.endsWith(QStringLiteral(".bat"), Qt::CaseInsensitive)
         || absToolPath.endsWith(QStringLiteral(".cmd"), Qt::CaseInsensitive);
 
-    if(isBatchFile && !QFileInfo::exists(absToolPath)) {
-        error(tr("Schematic tool not found: %1").arg(tool), false);
+    // startDetached() gives no reason when the program is missing, so check first.
+    // A bare name ("xschem") is looked up on PATH, as QProcess does.
+    const QString toolFile =
+        toolFi.fileName() == tool ? QStandardPaths::findExecutable(tool) : absToolPath;
+    if(toolFile.isEmpty() || !QFileInfo(toolFile).isFile()) {
+        error(tr("Schematic tool not found: %1\nSet its path in Settings > Tools.").arg(tool), false);
         return;
     }
+#ifndef Q_OS_WIN
+    if(!QFileInfo(toolFile).isExecutable()) {
+        error(tr("Schematic tool is not executable: %1\nMake it executable or fix its path in Settings > Tools.")
+                  .arg(tool),
+              false);
+        return;
+    }
+#endif
 
     QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
     const QString libName = getCurrentLibraryName();

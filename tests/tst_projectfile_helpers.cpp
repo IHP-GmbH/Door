@@ -461,3 +461,44 @@ void ProjectFileHelpersTest::saveCollapsesDirectoryLibraryDefines()
     QVERIFY2(!text.contains(QStringLiteral("adc_tb.schematic.room")), qPrintable(text));
     QVERIFY2(text.contains(QStringLiteral("designs")), qPrintable(text));
 }
+
+/*!*********************************************************************************************************************
+ * \brief A missing or non-executable schematic tool is reported with its path and the setting to fix.
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::missingSchematicToolNamesPathAndSetting()
+{
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString view = td.path() + QStringLiteral("/inv.schematic.room");
+    {
+        QFile f(view);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+
+    const QString missing = td.path() + QStringLiteral("/payload/bin/xschem");
+    MainWindowTestHooks::launchSchematicTool(&w, missing, view);
+    QString log = MainWindowTestHooks::messagesText(&w);
+    QVERIFY2(log.contains(QStringLiteral("Schematic tool not found: ") + missing), qPrintable(log));
+    QVERIFY2(log.contains(QStringLiteral("Settings > Tools")), qPrintable(log));
+
+    MainWindowTestHooks::launchSchematicTool(&w, QStringLiteral("door-no-such-tool"), view);
+    log = MainWindowTestHooks::messagesText(&w);
+    QVERIFY2(log.contains(QStringLiteral("Schematic tool not found: door-no-such-tool")), qPrintable(log));
+
+#ifndef Q_OS_WIN
+    const QString notExecutable = td.path() + QStringLiteral("/xschem");
+    {
+        QFile f(notExecutable);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("#!/bin/sh\n");
+    }
+    QVERIFY(QFile::setPermissions(notExecutable, QFile::ReadOwner | QFile::WriteOwner));
+    MainWindowTestHooks::launchSchematicTool(&w, notExecutable, view);
+    log = MainWindowTestHooks::messagesText(&w);
+    QVERIFY2(log.contains(QStringLiteral("Schematic tool is not executable: ") + notExecutable), qPrintable(log));
+#endif
+}
