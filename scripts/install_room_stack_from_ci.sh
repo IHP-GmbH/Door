@@ -1001,13 +1001,15 @@ run_self_test() {
     echo "FAIL: missing repair_xschem_user_rc / room_sourced_user_xschemrc" >&2
     fail=1
   fi
-  # Door#21: fresh install_one xschem path must call repair_xschem_user_rc (not only --update).
-  if grep -A8 'repair_xschem_run_env "\$prefix"' "$0" | grep -q 'repair_xschem_user_rc'; then
-    echo "OK: install_one xschem calls repair_xschem_user_rc (Door#21)"
+  # Door#21: both repair_installed_tool and install_one must call repair_xschem_user_rc.
+  _n_user_rc="$(grep -c 'repair_xschem_user_rc "\$prefix"' "$0" || true)"
+  if [[ "${_n_user_rc}" -ge 2 ]]; then
+    echo "OK: repair_xschem_user_rc used on install and update (Door#21, n=${_n_user_rc})"
   else
-    echo "FAIL: install_one xschem missing repair_xschem_user_rc (Door#21)" >&2
+    echo "FAIL: expected repair_xschem_user_rc on fresh install + update (Door#21, n=${_n_user_rc})" >&2
     fail=1
   fi
+  unset _n_user_rc
   if grep -q 'repair_xschem_payload_var' "$0"; then
     echo "OK: installer repairs truncated room_payload_dir in xschemrc"
   else
