@@ -57,7 +57,9 @@ public:
      * oas2palace — ROOM is the interchange, then EMStudio runs ``room_to_gds``.
      * Returns the absolute ``*.layout.room`` path, or empty on failure.
      * When \p overwriteIfStale is true and the ROOM file exists but is older than
-     * \p nativeSourcePath, the converter is run again. */
+     * \p nativeSourcePath, the converter is run again.
+     * Door #38: conversion writes a temp ``*.part`` first; a failed convert leaves
+     * an existing ``*.layout.room`` intact (replaced file is kept as ``*.bak``). */
     QString ensureLayoutRoomFromNative(const QString &libraryName,
                                        const QString &cellName,
                                        const QString &nativeSourcePath,

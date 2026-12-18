@@ -19,6 +19,55 @@ QString cellNameFromSource(const QString &sourcePath)
     return QFileInfo(sourcePath).completeBaseName().trimmed();
 }
 
+/*! Door #38: write converter output to a sibling temp file, then replace the
+ *  destination only after success. Keeps an existing file as ``*.bak``. */
+bool promoteConvertedTemp(const QString &tempPath,
+                          const QString &destinationPath,
+                          QString *errorMessage)
+{
+    const QFileInfo tempInfo(tempPath);
+    if (!tempInfo.exists() || !tempInfo.isFile() || tempInfo.size() <= 0) {
+        QFile::remove(tempPath);
+        if (errorMessage) {
+            *errorMessage = QStringLiteral("Converter finished but output file is missing.");
+        }
+        return false;
+    }
+
+    const QString bakPath = destinationPath + QStringLiteral(".bak");
+    const bool hadExisting = QFileInfo::exists(destinationPath);
+    if (hadExisting) {
+        QFile::remove(bakPath);
+        if (!QFile::rename(destinationPath, bakPath)) {
+            // Fall back to copy+remove when rename is blocked (Windows locks).
+            if (!QFile::copy(destinationPath, bakPath) || !QFile::remove(destinationPath)) {
+                QFile::remove(tempPath);
+                if (errorMessage) {
+                    *errorMessage =
+                        QStringLiteral("Failed to back up existing cell view:\n%1").arg(destinationPath);
+                }
+                return false;
+            }
+        }
+    }
+
+    if (!QFile::rename(tempPath, destinationPath)) {
+        if (!QFile::copy(tempPath, destinationPath)) {
+            QFile::remove(tempPath);
+            if (hadExisting) {
+                QFile::rename(bakPath, destinationPath);
+            }
+            if (errorMessage) {
+                *errorMessage =
+                    QStringLiteral("Failed to install converted file:\n%1").arg(destinationPath);
+            }
+            return false;
+        }
+        QFile::remove(tempPath);
+    }
+    return true;
+}
+
 QString viewNameForXschemSource(const QString &sourcePath)
 {
     const QString suffix = QFileInfo(sourcePath).suffix().trimmed().toLower();
@@ -275,42 +324,38 @@ QString CoreImportService::ensureLayoutRoomFromNative(const QString &libraryName
         return {};
     }
 
-    if (destInfo.exists() && !QFile::remove(destinationPath)) {
-        if (errorMessage) {
-            *errorMessage =
-                QStringLiteral("Failed to replace stale layout.room:\n%1").arg(destinationPath);
-        }
-        return {};
-    }
+    // Door #38: convert to a temp sibling; never delete the existing layout.room first.
+    const QString tempPath = destinationPath + QStringLiteral(".part");
+    QFile::remove(tempPath);
 
     QStringList arguments;
     if (format == Format::Gds) {
         arguments << QStringLiteral("--all-cells")
                   << QDir::toNativeSeparators(sourceInfo.absoluteFilePath())
-                  << QDir::toNativeSeparators(destinationPath);
+                  << QDir::toNativeSeparators(tempPath);
     } else {
         arguments << QDir::toNativeSeparators(sourceInfo.absoluteFilePath())
-                  << QDir::toNativeSeparators(destinationPath);
+                  << QDir::toNativeSeparators(tempPath);
     }
 
     QString conversionError;
     if (!runConverter(converterPath, arguments, &conversionError)) {
-        QFile::remove(destinationPath);
+        QFile::remove(tempPath);
         if (errorMessage) {
             *errorMessage = conversionError;
         }
         return {};
     }
-    if (!QFileInfo::exists(destinationPath)) {
+    if (!promoteConvertedTemp(tempPath, destinationPath, &conversionError)) {
         if (errorMessage) {
-            *errorMessage = QStringLiteral("Converter finished but output file is missing:\n%1")
-                                .arg(destinationPath);
+            *errorMessage = conversionError;
         }
         return {};
     }
 
     if (!m_mainWindow->registerCellViewAtPath(libraryName, cellName, QStringLiteral("layout"),
                                              destinationPath)) {
+        // Leave the converted file on disk; registration can be retried after refresh.
         if (errorMessage) {
             *errorMessage =
                 QStringLiteral("Conversion succeeded but registration in the project failed:\n%1")
@@ -415,11 +460,7 @@ CoreImportService::ImportItemResult CoreImportService::importOne(Format format,
             result.message = QStringLiteral("Cell view already exists.");
             return result;
         }
-        if (!QFile::remove(destinationPath)) {
-            result.destinationPath = destinationPath;
-            result.message = QStringLiteral("Failed to remove existing cell view file.");
-            return result;
-        }
+        // Door #38: keep the existing file until the converter succeeds (temp + promote).
     }
 
     const QString converterPath = findCoreConverterExecutable(converterBaseName(format));
@@ -429,6 +470,10 @@ CoreImportService::ImportItemResult CoreImportService::importOne(Format format,
         return result;
     }
 
+    // Door #38: convert into a sibling .part file, then atomically replace.
+    const QString tempPath = destinationPath + QStringLiteral(".part");
+    QFile::remove(tempPath);
+
     QStringList arguments;
     QString conversionError;
     switch (format) {
@@ -437,30 +482,31 @@ CoreImportService::ImportItemResult CoreImportService::importOne(Format format,
         // and ImportDialog would append ~10^5 lines and freeze the UI.
         arguments << QStringLiteral("--all-cells")
                   << QDir::toNativeSeparators(sourceInfo.absoluteFilePath())
-                  << QDir::toNativeSeparators(destinationPath);
+                  << QDir::toNativeSeparators(tempPath);
         break;
     case Format::Xschem:
     case Format::Qucs:
     case Format::Oas:
     case Format::Json:
         arguments << QDir::toNativeSeparators(sourceInfo.absoluteFilePath())
-                  << QDir::toNativeSeparators(destinationPath);
+                  << QDir::toNativeSeparators(tempPath);
         break;
     }
 
     if (!runConverter(converterPath, arguments, &conversionError, logCallback)) {
-        QFile::remove(destinationPath);
+        QFile::remove(tempPath);
         result.message = conversionError;
         return result;
     }
 
-    if (!QFileInfo::exists(destinationPath)) {
-        result.message = QStringLiteral("Converter finished but output file is missing.");
+    if (!promoteConvertedTemp(tempPath, destinationPath, &conversionError)) {
+        result.destinationPath = destinationPath;
+        result.message = conversionError;
         return result;
     }
 
     if (!m_mainWindow->registerCellViewAtPath(libraryName, cellName, viewName, destinationPath)) {
-        QFile::remove(destinationPath);
+        result.destinationPath = destinationPath;
         result.message = QStringLiteral("Conversion succeeded but registration in the project failed.");
         return result;
     }

@@ -14,6 +14,8 @@
 #include <QFileDialog>
 #include <QInputDialog>
 #include <QMessageBox>
+#include <QPushButton>
+#include <QLocale>
 #include <QLineEdit>
 #include <QGuiApplication>
 #include <QListWidgetItem>
@@ -40,6 +42,51 @@
 #include <QEventLoop>
 
 namespace {
+
+QString formatFileStamp(const QFileInfo &fi)
+{
+    if (!fi.exists()) {
+        return QObject::tr("(missing)");
+    }
+    return QObject::tr("%1, %2")
+        .arg(fi.lastModified().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss")),
+             QLocale().formattedDataSize(fi.size()));
+}
+
+/*! Door #38: ask before replacing an existing *.room (shows both file dates). */
+bool confirmReplaceExistingRoom(QWidget *parent,
+                                const QString &existingRoomPath,
+                                const QString &sourcePath)
+{
+    const QFileInfo roomFi(existingRoomPath);
+    const QFileInfo srcFi(sourcePath);
+    if (!roomFi.exists()) {
+        return true;
+    }
+
+    const QString newerHint =
+        (roomFi.lastModified() > srcFi.lastModified())
+            ? QObject::tr("The existing ROOM file is newer than the source.")
+            : (roomFi.lastModified() < srcFi.lastModified())
+                  ? QObject::tr("The source is newer than the existing ROOM file.")
+                  : QObject::tr("Both files have the same modification time.");
+
+    QMessageBox box(parent);
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle(QObject::tr("Replace existing ROOM view?"));
+    box.setText(QObject::tr("Replace existing file?\n%1")
+                    .arg(QDir::toNativeSeparators(roomFi.absoluteFilePath())));
+    box.setInformativeText(
+        QObject::tr("%1\n\nExisting ROOM: %2\nSource: %3 (%4)\n\n"
+                    "A copy of the existing file is kept as *.bak if you replace it.")
+            .arg(newerHint,
+                 formatFileStamp(roomFi),
+                 formatFileStamp(srcFi),
+                 srcFi.fileName()));
+    box.setStandardButtons(QMessageBox::Yes | QMessageBox::No);
+    box.setDefaultButton(QMessageBox::No);
+    return box.exec() == QMessageBox::Yes;
+}
 
 QString emCanonicalPath(const QString &path)
 {
@@ -1081,6 +1128,36 @@ QString MainWindow::ensureLayoutRoomForEmSetup(const QString &libName,
         if (native.isEmpty()
             || QFileInfo(layoutPath).lastModified() >= QFileInfo(native).lastModified()) {
             return QFileInfo(layoutPath).absoluteFilePath();
+        }
+
+        // Door #38: GDS/OAS is newer than layout.room — ask before overwriting.
+        const QFileInfo roomFi(layoutPath);
+        const QFileInfo nativeFi(native);
+        QMessageBox box(this);
+        box.setIcon(QMessageBox::Question);
+        box.setWindowTitle(tr("EM setup: layout.room is older"));
+        box.setText(tr("A *.layout.room already exists for %1/%2, but %3 is newer.")
+                        .arg(libName, cellName, nativeFi.fileName()));
+        box.setInformativeText(
+            tr("Existing ROOM: %1\nNative layout: %2\n\n"
+               "Use the existing ROOM file (keeps KLayout edits), or convert from %3?")
+                .arg(formatFileStamp(roomFi), formatFileStamp(nativeFi), nativeFi.fileName()));
+        QPushButton *useExisting =
+            box.addButton(tr("Use existing ROOM"), QMessageBox::AcceptRole);
+        QPushButton *convertBtn =
+            box.addButton(tr("Convert from %1").arg(nativeFi.suffix().toUpper()),
+                          QMessageBox::DestructiveRole);
+        box.addButton(QMessageBox::Cancel);
+        box.setDefaultButton(useExisting);
+        box.exec();
+        if (box.clickedButton() == useExisting) {
+            return roomFi.absoluteFilePath();
+        }
+        if (box.clickedButton() != convertBtn) {
+            if (errorMsg) {
+                *errorMsg = tr("EM setup cancelled.");
+            }
+            return {};
         }
     } else if (native.isEmpty()) {
         if (errorMsg) {
@@ -2601,6 +2678,65 @@ void MainWindow::convertSelectedViewsToRoom(int forcedSchematicFormat)
     if(gdsSources.isEmpty() && oasSources.isEmpty() && qucsSources.isEmpty()
        && xschemSources.isEmpty()) {
         error(tr("Nothing to convert on the selected view(s)."), false);
+        return;
+    }
+
+    // Door #38: ask before replacing an existing *.room (never silent overwrite).
+    auto filterConfirmed = [&](CoreImportService::Format format, QStringList &sources) {
+        if (sources.isEmpty()) {
+            return;
+        }
+        QString viewName = QStringLiteral("layout");
+        switch (format) {
+        case CoreImportService::Format::Gds:
+        case CoreImportService::Format::Oas:
+            viewName = QStringLiteral("layout");
+            break;
+        case CoreImportService::Format::Xschem:
+            // Mixed sch/sym batches are rare from one selection; check per source below.
+            viewName.clear();
+            break;
+        case CoreImportService::Format::Qucs:
+            viewName.clear();
+            break;
+        case CoreImportService::Format::Json:
+            viewName.clear();
+            break;
+        }
+        QStringList kept;
+        kept.reserve(sources.size());
+        for (const QString &src : sources) {
+            QString destView = viewName;
+            if (destView.isEmpty()) {
+                const QString suffix = QFileInfo(src).suffix().trimmed().toLower();
+                if (suffix == QStringLiteral("sym")) {
+                    destView = QStringLiteral("symbol");
+                } else {
+                    destView = QStringLiteral("schematic");
+                }
+            }
+            const QString existing = getViewPath(libName, cellName, destView);
+            if (!existing.isEmpty() && QFileInfo::exists(existing)
+                && existing.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive)) {
+                if (!confirmReplaceExistingRoom(this, existing, src)) {
+                    info(tr("  skipped %1 — kept existing %2")
+                             .arg(QFileInfo(src).fileName(), QFileInfo(existing).fileName()),
+                         false);
+                    continue;
+                }
+            }
+            kept << src;
+        }
+        sources = kept;
+    };
+    filterConfirmed(CoreImportService::Format::Gds, gdsSources);
+    filterConfirmed(CoreImportService::Format::Oas, oasSources);
+    filterConfirmed(CoreImportService::Format::Qucs, qucsSources);
+    filterConfirmed(CoreImportService::Format::Xschem, xschemSources);
+
+    if(gdsSources.isEmpty() && oasSources.isEmpty() && qucsSources.isEmpty()
+       && xschemSources.isEmpty()) {
+        info(tr("Convert to ROOM cancelled — nothing left to convert."), false);
         return;
     }
 
