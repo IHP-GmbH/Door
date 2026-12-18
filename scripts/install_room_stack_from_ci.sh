@@ -1880,6 +1880,7 @@ repair_klayout_run_env() {
   if grep -q 'PYTHONPATH=.*pymod' "$run_sh" 2>/dev/null \
       && grep -q 'LD_LIBRARY_PATH="$DIR:$DIR/lib' "$run_sh" 2>/dev/null \
       && grep -q 'KLAYOUT_PYTHONHOME' "$run_sh" 2>/dev/null \
+      && grep -q 'KLAYOUT=' "$run_sh" 2>/dev/null \
       && { [[ "$need_ruby_env" -eq 0 ]] || grep -q 'RUBYLIB' "$run_sh" 2>/dev/null; }; then
     info "KLayout launcher env OK ($run_sh)"
   else
@@ -1912,6 +1913,21 @@ if [[ -z "${RUBYLIB:-}" && -d "$DIR/ruby/lib" ]]; then
   done
   [[ -n "$_rl" ]] && export RUBYLIB="$_rl"
   unset _rl _d
+fi
+# Door #33: SG13G2 PCells detect KLayout via env (avoids needing psutil).
+export KLAYOUT="${KLAYOUT:-1}"
+if [[ -d "$DIR/tcl/lib" ]]; then
+  for _tcl in "$DIR/tcl/lib"/tcl[0-9]*; do
+    [[ -d "$_tcl" ]] || continue
+    export TCL_LIBRARY="$_tcl"
+    break
+  done
+  for _tk in "$DIR/tcl/lib"/tk[0-9]*; do
+    [[ -d "$_tk" ]] || continue
+    export TK_LIBRARY="$_tk"
+    break
+  done
+  unset _tcl _tk
 fi
 cd "$DIR"
 exec "$DIR/klayout" "$@"
