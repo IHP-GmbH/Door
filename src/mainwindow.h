@@ -740,6 +740,7 @@ private:
     QList<QPair<QString, QString>>      m_wildcardDefines;               /*!< define() entries using trailing /* wildcards. */
     QList<DoorPdkInfo>                  m_loadedPdks;                    /*!< PDK roots from pdk() / Add PDK. */
     QStringList                         m_projectFileComments;           /*!< User `#` comment lines kept across project save. */
+    QHash<QString, QString>             m_libraryDefinePaths;            /*!< Original define() paths, including ../ relatives. */
 
     QHash<QString, std::shared_ptr<GdsCacheEntry>> m_gdsCache;             /*!< GDS hierarchy cache: abs path -> entry. */
     QHash<QString, std::shared_ptr<OasCacheEntry>> m_oasCache;             /*!< OASIS hierarchy cache: abs path -> entry. */

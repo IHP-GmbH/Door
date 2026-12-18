@@ -7203,6 +7203,7 @@ void MainWindow::clearCurrentProjectData()
     m_currentProjFile.clear();
     clearLoadedPdks();
     m_wildcardDefines.clear();
+    m_libraryDefinePaths.clear();
     m_projectFileComments.clear();
 
     if(m_properties) {

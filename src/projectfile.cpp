@@ -251,6 +251,7 @@ void MainWindow::loadProjectFile(const QString &fileName)
     clearLibraryViewProperties();
     clearAllTechLibraryAttaches();
     m_wildcardDefines.clear();
+    m_libraryDefinePaths.clear();
     clearLoadedPdks();
     m_projectFileComments = collectProjectFileComments(fileName);
 
@@ -263,10 +264,17 @@ void MainWindow::loadProjectFile(const QString &fileName)
         QString libPath = expandShellVariables(def.path.trimmed());
         libPath.replace('\\', '/');
 
-        QString storedPath = libPath;
+        QString storedPath = def.rawPath.trimmed();
+        if (storedPath.isEmpty()) {
+            storedPath = libPath;
+        }
+        storedPath = expandShellVariables(storedPath);
+        storedPath.replace('\\', '/');
         if (!QDir::isAbsolutePath(libPath)) {
-            storedPath = QDir::fromNativeSeparators(libPath);
             libPath = QDir::toNativeSeparators(projectDir.absoluteFilePath(libPath));
+        }
+        if (!libName.isEmpty()) {
+            m_libraryDefinePaths.insert(libName, storedPath);
         }
 
         if(libName.isEmpty()) {
@@ -922,7 +930,12 @@ bool MainWindow::saveProjectEntriesToFile(const QString &fileName,
                 continue;
             }
 
-            const QString storedPath = storeLibraryPathForProject(baseDir, filePath);
+            QString storedPath = m_libraryDefinePaths.value(libName);
+            if (storedPath.isEmpty() || QDir::isAbsolutePath(storedPath)) {
+                storedPath = storeLibraryPathForProject(baseDir, filePath);
+            } else {
+                storedPath = QDir::toNativeSeparators(storedPath);
+            }
             out << "define("
                 << toLibStringLiteral(libName)
                 << ", "
@@ -933,9 +946,18 @@ bool MainWindow::saveProjectEntriesToFile(const QString &fileName,
 
         QString storedPath;
         if (fi.isDir() || fi.isFile()) {
-            storedPath = QDir::isAbsolutePath(filePath)
-                ? storeLibraryPathForProject(baseDir, fi.absoluteFilePath())
-                : QDir::toNativeSeparators(filePath);
+            const QString original = m_libraryDefinePaths.value(libName);
+            if (!original.isEmpty() && !QDir::isAbsolutePath(original)) {
+                const QString resolvedOriginal = QDir::cleanPath(baseDir.absoluteFilePath(original));
+                if (resolvedOriginal.compare(QDir::cleanPath(resolvedPath), Qt::CaseInsensitive) == 0) {
+                    storedPath = QDir::toNativeSeparators(original);
+                }
+            }
+            if (storedPath.isEmpty()) {
+                storedPath = QDir::isAbsolutePath(filePath)
+                    ? storeLibraryPathForProject(baseDir, fi.absoluteFilePath())
+                    : QDir::toNativeSeparators(filePath);
+            }
         }
         else {
             continue;
@@ -1427,7 +1449,6 @@ void MainWindow::launchSchematicTool(const QString &tool, const QString &viewPat
         env.insert(QStringLiteral("PDK_ROOT"), QDir::toNativeSeparators(resolvePdkRoot()));
         env.insert(QStringLiteral("PDK"), QFileInfo(pdkPath).fileName());
     }
-
     QProcess proc;
     proc.setProcessEnvironment(env);
 

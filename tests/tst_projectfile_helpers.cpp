@@ -720,3 +720,45 @@ void ProjectFileHelpersTest::saveKeepsAbsolutePathsAndComments()
     QVERIFY2(text.contains(escapedNative) || text.contains(absUnix), qPrintable(text));
     QVERIFY2(!text.contains(QStringLiteral("../")), qPrintable(text));
 }
+
+/*!*********************************************************************************************************************
+ * \brief Door #45: keep ../ library paths that point outside the project folder.
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::saveKeepsRelativeParentLibraryPaths()
+{
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+
+    const QString projectPath = root.path() + QStringLiteral("/proj");
+    const QString lib = root.path() + QStringLiteral("/usr/share/man");
+    QVERIFY(QDir().mkpath(projectPath));
+    QVERIFY(QDir().mkpath(lib + QStringLiteral("/cell")));
+    {
+        QFile view(lib + QStringLiteral("/cell/cell.layout.room"));
+        QVERIFY(view.open(QIODevice::WriteOnly));
+        view.write("room");
+    }
+
+    const QString proj = projectPath + QStringLiteral("/demo.projects");
+    {
+        QFile f(proj);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        QTextStream out(&f);
+        out << "# KLayout library definition file\n";
+        out << "define(\"relExisting\", \"../usr/share/man\");\n";
+    }
+
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+    MainWindowTestHooks::loadProjectFile(&w, proj);
+    MainWindowTestHooks::saveProjectFile(&w, proj);
+
+    QFile saved(proj);
+    QVERIFY(saved.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString text = QString::fromUtf8(saved.readAll());
+    QVERIFY2(text.contains(QStringLiteral("../usr/share/man"))
+                 || text.contains(QStringLiteral("..\\usr\\share\\man"))
+                 || text.contains(QStringLiteral("..\\\\usr\\\\share\\\\man")),
+             qPrintable(text));
+    QVERIFY2(!text.contains(QDir::fromNativeSeparators(QFileInfo(lib).absoluteFilePath())), qPrintable(text));
+}

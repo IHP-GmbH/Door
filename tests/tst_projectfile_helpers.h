@@ -25,6 +25,7 @@ private slots:
     void missingSchematicToolNamesPathAndSetting();
     void renameKeepsSiblingAttachesAndMissingDefines(); //!< Door#39
     void saveKeepsAbsolutePathsAndComments(); //!< Door#42
+    void saveKeepsRelativeParentLibraryPaths(); //!< Door#45
 };
 
 #endif // TST_PROJECTFILE_HELPERS_H

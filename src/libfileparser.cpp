@@ -331,6 +331,7 @@ bool LibFileParser::parseDefineCall(const QString& argsText,
             return false;
         }
 
+        def.rawPath = rawPath;
         def.path = resolvePathRelativeToFile(fileName, rawPath);
         def.name = inferLibraryNameFromPath(def.path);
         def.hasExplicitName = false;
@@ -352,6 +353,7 @@ bool LibFileParser::parseDefineCall(const QString& argsText,
         }
 
         def.name = rawName;
+        def.rawPath = rawPath;
         def.path = resolvePathRelativeToFile(fileName, rawPath);
         def.hasExplicitName = true;
     }

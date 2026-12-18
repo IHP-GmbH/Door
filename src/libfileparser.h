@@ -13,6 +13,7 @@ struct LibDefinition
 {
     QString                         name;
     QString                         path;
+    QString                         rawPath; //!< Path text as written in define(), before resolving ../
     bool                            hasExplicitName = false;
 
     QString                         sourceFile;
