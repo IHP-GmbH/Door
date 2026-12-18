@@ -9,8 +9,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIODevice>
 #include <QListWidget>
 #include <QMetaObject>
+#include <QProcess>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -304,6 +306,41 @@ void MainWindowCoverageExpansionTest::hooks_removeDirAndCopyDir()
 
     QVERIFY(MainWindowTestHooks::removeDir(w.get(), dst));
     QVERIFY(!QDir(dst).exists());
+
+    // Door #36: permanent delete must not follow directory symlinks/junctions into a target.
+    QTemporaryDir outside;
+    QVERIFY(outside.isValid());
+    const QString marker = outside.path() + "/keep_me.txt";
+    {
+        QFile f(marker);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.write("safe") > 0);
+    }
+
+    QTemporaryDir tree;
+    QVERIFY(tree.isValid());
+    const QString linkPath = QDir::toNativeSeparators(tree.path() + "/linked_out");
+#ifdef Q_OS_WIN
+    // Junctions do not require admin; Qt reports them as symlinks.
+    const int mklinkRc = QProcess::execute(
+        QStringLiteral("cmd.exe"),
+        QStringList() << QStringLiteral("/c") << QStringLiteral("mklink") << QStringLiteral("/J")
+                      << linkPath << QDir::toNativeSeparators(outside.path()));
+    if(mklinkRc != 0) {
+        QSKIP("Could not create directory junction for removeDir symlink test");
+    }
+#else
+    if(!QFile::link(outside.path(), linkPath)) {
+        QSKIP("Could not create directory symlink for removeDir symlink test");
+    }
+#endif
+    QVERIFY2(QFileInfo(linkPath).isSymLink() || QFileInfo(linkPath).exists(),
+             qPrintable(linkPath));
+
+    QVERIFY(MainWindowTestHooks::removeDir(w.get(), tree.path()));
+    QVERIFY2(QFileInfo::exists(marker),
+             "removeDir followed a symlink/junction and deleted the target");
+    QVERIFY(!QDir(tree.path()).exists());
 }
 
 void MainWindowCoverageExpansionTest::hooks_expandShellVariables_detectView_generateCopyName()

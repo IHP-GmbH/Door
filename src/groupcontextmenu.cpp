@@ -218,8 +218,26 @@ void MainWindow::removeSelectedGroup()
         return;
     }
 
+    QStringList pathPreview;
+    for(QListWidgetItem *item : items) {
+        if(!item) {
+            continue;
+        }
+        const QString groupName = item->text().trimmed();
+        if(groupName.isEmpty()) {
+            continue;
+        }
+        const QString cellDir = QDir::toNativeSeparators(libPath + "/" + groupName);
+        if(QFileInfo(cellDir).exists() || QFileInfo(cellDir).isSymLink()) {
+            pathPreview << cellDir;
+        }
+    }
+
     bool deleteGroup = false;
-    if(!promptDeleteChoice(&deleteGroup)) {
+    const QString detail = pathPreview.isEmpty()
+            ? QString()
+            : tr("On-disk path(s):\n%1").arg(pathPreview.join(QLatin1Char('\n')));
+    if(!promptDeleteChoice(&deleteGroup, detail)) {
         return;
     }
 
@@ -236,9 +254,12 @@ void MainWindow::removeSelectedGroup()
 
         if(deleteGroup) {
             const QString cellDir = QDir::toNativeSeparators(libPath + "/" + groupName);
-            if(QFileInfo(cellDir).isDir()) {
+            const QFileInfo cellInfo(cellDir);
+            if(cellInfo.isSymLink() || cellInfo.isDir()) {
                 info(QString("Removing cell '%1'").arg(cellDir), false);
-                removeDir(cellDir);
+                if(!removeDir(cellDir)) {
+                    error(tr("Failed to remove cell folder:\n%1").arg(cellDir), false);
+                }
             }
             else {
                 const QStringList views = getCurrentViews(libName, groupName);

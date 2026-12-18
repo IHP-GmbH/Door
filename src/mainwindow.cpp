@@ -7546,6 +7546,12 @@ void MainWindow::renameSelectedLibrary()
         return;
     }
 
+    if(pdkMemberLibraryNames().contains(oldLibName)) {
+        error(tr("Cannot rename PDK library '%1' (would modify the PDK on disk).").arg(oldLibName),
+              false);
+        return;
+    }
+
     bool ok = false;
     const QString newLibName = QInputDialog::getText(this,
                                                      tr("Rename Library"),
@@ -7633,6 +7639,11 @@ bool MainWindow::renameLibraryInternal(const QString &oldName,
 
     if(oldName.isEmpty() || newName.isEmpty() || oldName == newName) {
         return fail(tr("Invalid library name."));
+    }
+
+    if(pdkMemberLibraryNames().contains(oldName)) {
+        return fail(tr("Cannot rename PDK library '%1' (would modify the PDK on disk).")
+                        .arg(oldName));
     }
 
     if(newName.contains(QLatin1Char('/')) || newName.contains(QLatin1Char('\\'))) {

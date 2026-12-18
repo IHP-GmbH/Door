@@ -26,33 +26,49 @@
 #include "property.h"
 
 /*!******************************************************************************************************************
- * \brief Deletes folder recursevly.
- * \param dirName     Name of the folder to be deleted.
+ * \brief Deletes a folder recursively without following directory symlinks (Door #36).
+ *
+ * A symlink/junction is removed as a link only — its target outside the tree is left intact.
+ * \param dirName     Absolute or relative path of the folder (or link) to delete.
  *******************************************************************************************************************/
 bool MainWindow::removeDir(const QString &dirName) const
 {
-    bool result = true;
-    QDir dir(dirName);
-
-    if (dir.exists(dirName)) {
-        Q_FOREACH(QFileInfo info, dir.entryInfoList(QDir::NoDotAndDotDot | QDir::System | QDir::Hidden  |
-                                                    QDir::AllDirs | QDir::Files, QDir::DirsFirst)) {
-            if (info.isDir()) {
-                result = removeDir(info.absoluteFilePath());
-            }
-            else {
-                result = QFile::remove(info.absoluteFilePath());
-            }
-
-            if (!result) {
-                return result;
-            }
-        }
-
-        result = dir.rmdir(dirName);
+    if(dirName.isEmpty()) {
+        return true;
     }
 
-    return result;
+    const QFileInfo rootInfo(dirName);
+    // Broken links still report isSymLink(); treat them as removable links.
+    if(rootInfo.isSymLink()) {
+        return QFile::remove(rootInfo.absoluteFilePath());
+    }
+    if(!rootInfo.exists()) {
+        return true;
+    }
+    if(!rootInfo.isDir()) {
+        return QFile::remove(rootInfo.absoluteFilePath());
+    }
+
+    QDir dir(rootInfo.absoluteFilePath());
+    const QFileInfoList entries = dir.entryInfoList(
+        QDir::NoDotAndDotDot | QDir::System | QDir::Hidden | QDir::AllDirs | QDir::Files,
+        QDir::DirsFirst);
+    for(const QFileInfo &info : entries) {
+        bool ok = false;
+        if(info.isSymLink()) {
+            // Do not recurse into linked directories (would wipe PDK / shared results).
+            ok = QFile::remove(info.absoluteFilePath());
+        } else if(info.isDir()) {
+            ok = removeDir(info.absoluteFilePath());
+        } else {
+            ok = QFile::remove(info.absoluteFilePath());
+        }
+        if(!ok) {
+            return false;
+        }
+    }
+
+    return dir.rmdir(rootInfo.absoluteFilePath());
 }
 
 /*!*****************************************************************************************************************
@@ -392,14 +408,25 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
             addAction(pasteProj);
         }
 
-        QAction *delProj = new QAction(tr("&Delete"), this);
-        delProj->setIcon(QIcon(":/icons/delete.svg"));
-        delProj->setShortcut(QKeySequence::Delete);
-        delProj->setStatusTip(tr("Delete project."));
-        delProj->setShortcutContext(Qt::WidgetShortcut);
-        connect(delProj, &QAction::triggered, this, &MainWindow::removeSelectedProject);
-        menu->addAction(delProj);
-        addAction(delProj);
+        const QSet<QString> pdkMembers = pdkMemberLibraryNames();
+        bool selectionIncludesPdkLib = false;
+        for(QTreeWidgetItem *sel : items) {
+            if(sel && pdkMembers.contains(sel->text(0).trimmed())) {
+                selectionIncludesPdkLib = true;
+                break;
+            }
+        }
+
+        if(!selectionIncludesPdkLib) {
+            QAction *delProj = new QAction(tr("&Delete"), this);
+            delProj->setIcon(QIcon(":/icons/delete.svg"));
+            delProj->setShortcut(QKeySequence::Delete);
+            delProj->setStatusTip(tr("Delete project."));
+            delProj->setShortcutContext(Qt::WidgetShortcut);
+            connect(delProj, &QAction::triggered, this, &MainWindow::removeSelectedProject);
+            menu->addAction(delProj);
+            addAction(delProj);
+        }
 
         QAction *projInfo = new QAction(tr("&Info"), this);
         projInfo->setIcon(QIcon(":/icons/info.svg"));
@@ -410,14 +437,21 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
         menu->addAction(projInfo);
         addAction(projInfo);
 
-        QAction *renameLib = new QAction(tr("&Rename"), this);
-        renameLib->setIcon(style()->standardIcon(QStyle::SP_FileDialogContentsView));
-        renameLib->setShortcut(QKeySequence(Qt::Key_F2));
-        renameLib->setStatusTip(tr("Rename selected library."));
-        renameLib->setShortcutContext(Qt::WidgetShortcut);
-        connect(renameLib, &QAction::triggered, this, &MainWindow::renameSelectedLibrary);
-        menu->addAction(renameLib);
-        addAction(renameLib);
+        if(!selectionIncludesPdkLib) {
+            QAction *renameLib = new QAction(tr("&Rename"), this);
+            renameLib->setIcon(style()->standardIcon(QStyle::SP_FileDialogContentsView));
+            renameLib->setShortcut(QKeySequence(Qt::Key_F2));
+            renameLib->setStatusTip(tr("Rename selected library."));
+            renameLib->setShortcutContext(Qt::WidgetShortcut);
+            connect(renameLib, &QAction::triggered, this, &MainWindow::renameSelectedLibrary);
+            menu->addAction(renameLib);
+            addAction(renameLib);
+        } else {
+            QAction *pdkLocked = new QAction(
+                tr("Delete/Rename disabled (PDK library)"), this);
+            pdkLocked->setEnabled(false);
+            menu->addAction(pdkLocked);
+        }
 
         menu->addSeparator();
 
@@ -813,24 +847,40 @@ void MainWindow::removeSelectedProject()
         return;
     }
 
-    bool deleteProject = false;
-    if(!promptDeleteChoice(&deleteProject)) {
-        return;
-    }
-
+    const QSet<QString> pdkMembers = pdkMemberLibraryNames();
     QSet<QString> libNames;
+    QStringList pathPreview;
     for(QTreeWidgetItem *item : items) {
         if(!item || item->childCount()) {
             continue;
         }
 
         const QString libName = item->text(0).trimmed();
-        if(!libName.isEmpty()) {
-            libNames.insert(libName);
+        if(libName.isEmpty()) {
+            continue;
+        }
+        if(pdkMembers.contains(libName)) {
+            error(tr("Refusing to delete PDK library '%1' (would modify the PDK on disk).")
+                     .arg(libName),
+                 false);
+            continue;
+        }
+        libNames.insert(libName);
+        const QString libPath = getLibraryPath(libName);
+        if(!libPath.isEmpty()) {
+            pathPreview << libPath;
         }
     }
 
     if(libNames.isEmpty()) {
+        return;
+    }
+
+    bool deleteProject = false;
+    const QString detail = pathPreview.isEmpty()
+            ? QString()
+            : tr("On-disk path(s):\n%1").arg(pathPreview.join(QLatin1Char('\n')));
+    if(!promptDeleteChoice(&deleteProject, detail)) {
         return;
     }
 
@@ -864,7 +914,9 @@ void MainWindow::removeSelectedProject()
 
         if(deleteProject && !libPath.isEmpty()) {
             info(QString("Removing library '%1'").arg(libPath), false);
-            removeDir(libPath);
+            if(!removeDir(libPath)) {
+                error(tr("Failed to remove library folder:\n%1").arg(libPath), false);
+            }
         }
 
         changed = true;
