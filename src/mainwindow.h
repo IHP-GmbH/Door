@@ -526,7 +526,8 @@ private:
 
     bool                                askForFileReplacement() const;
     bool                                askForPermanentDelete() const;
-    bool                                promptDeleteChoice(bool *permanent) const;
+    bool                                promptDeleteChoice(bool *permanent,
+                                                           const QString &detail = QString()) const;
     bool                                askUserForAction(const QString &title) const;
 
     void                                removeLibraryPropertyKeys(const QString &libName);

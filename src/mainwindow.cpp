@@ -2038,6 +2038,35 @@ QString MainWindow::getViewPath(const QString &libName,
         }
         return QString();
     }
+
+    // Native on-disk files first (Door #35). ROOM aliases (sch→schematic.room,
+    // sym→symbol.room, abs→abstract.room) must not win when the native file exists.
+    // Exact suffix first, then common alternates (gds↔gdsii, oas↔oasis).
+    QStringList nativeSuffixes{view};
+    auto appendAlt = [&](const QString &alt) {
+        if(!nativeSuffixes.contains(alt)) {
+            nativeSuffixes << alt;
+        }
+    };
+    if(view == QLatin1String("gds") || view == QLatin1String("gdsii")
+       || view == QLatin1String("gds2")) {
+        appendAlt(QStringLiteral("gds"));
+        appendAlt(QStringLiteral("gdsii"));
+        appendAlt(QStringLiteral("gds2"));
+    } else if(view == QLatin1String("oas") || view == QLatin1String("oasis")) {
+        appendAlt(QStringLiteral("oas"));
+        appendAlt(QStringLiteral("oasis"));
+    } else if(view == QLatin1String("sch")) {
+        // Open fallback only; Permanent delete of "sch" still prefers .sch via exact-first.
+        appendAlt(QStringLiteral("qsch"));
+    }
+    for(const QString &suffix : nativeSuffixes) {
+        const QString candidate = cellDir.filePath(groupName + QLatin1Char('.') + suffix);
+        if(QFileInfo::exists(candidate)) {
+            return QDir::toNativeSeparators(candidate);
+        }
+    }
+
     if(isRoomViewName(view)) {
         const QString roomPath = roomViewFilePath(cellDir.absolutePath(), groupName, view);
         if(QFileInfo::exists(roomPath)) {
@@ -2046,10 +2075,6 @@ QString MainWindow::getViewPath(const QString &libName,
         return QString();
     }
 
-    const QString candidate = cellDir.filePath(groupName + QLatin1Char('.') + view);
-    if(QFileInfo::exists(candidate)) {
-        return QDir::toNativeSeparators(candidate);
-    }
     return QString();
 }
 

@@ -142,12 +142,16 @@ bool MainWindow::askForFileReplacement() const
  * \param permanent  Set to true when the user checks "Permanent".
  * \return True if the user confirmed, false on Cancel.
  ********************************************************************************************************************/
-bool MainWindow::promptDeleteChoice(bool *permanent) const
+bool MainWindow::promptDeleteChoice(bool *permanent, const QString &detail) const
 {
     QMessageBox msgBox;
     msgBox.setWindowTitle(tr("Delete"));
     msgBox.setText(tr("Remove selected item(s) from the project?"));
-    msgBox.setInformativeText(tr("Without Permanent, entries are removed from the project file only."));
+    QString info = tr("Without Permanent, entries are removed from the project file only.");
+    if(!detail.trimmed().isEmpty()) {
+        info = detail.trimmed() + QStringLiteral("\n\n") + info;
+    }
+    msgBox.setInformativeText(info);
     msgBox.setStandardButtons(QMessageBox::Ok | QMessageBox::Cancel);
     msgBox.setDefaultButton(QMessageBox::Cancel);
 

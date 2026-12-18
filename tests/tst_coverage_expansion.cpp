@@ -355,6 +355,44 @@ void MainWindowCoverageExpansionTest::hooks_getViewPath_andRepresentativeFile()
                                       Q_ARG(QString, temp.projectFile),
                                       Q_ARG(QString, QStringLiteral("sg13g2_stdcell/Test/Test.gds"))));
     QVERIFY2(QFileInfo::exists(resolved), qPrintable(resolved));
+
+    // Door #35: native views must not resolve to sibling ROOM / wrong-suffix files.
+    const QString dualLib = temp.dir->path() + QStringLiteral("/DualViews");
+    const QString cellDir = dualLib + QStringLiteral("/cell");
+    QVERIFY(QDir().mkpath(cellDir));
+    {
+        auto touch = [&](const QString &name, const char *payload) {
+            QFile f(cellDir + QLatin1Char('/') + name);
+            QVERIFY2(f.open(QIODevice::WriteOnly), qPrintable(name));
+            f.write(payload);
+        };
+        touch(QStringLiteral("cell.sch"), "native-sch");
+        touch(QStringLiteral("cell.qsch"), "native-qsch");
+        touch(QStringLiteral("cell.schematic.room"), "room-schematic");
+        touch(QStringLiteral("cell.sym"), "native-sym");
+        touch(QStringLiteral("cell.symbol.room"), "room-symbol");
+        touch(QStringLiteral("cell.gds"), "native-gds");
+        touch(QStringLiteral("cell.gdsii"), "native-gdsii");
+        touch(QStringLiteral("cell.oas"), "native-oas");
+        touch(QStringLiteral("cell.oasis"), "native-oasis");
+        touch(QStringLiteral("cell.layout.room"), "room-layout");
+    }
+    MainWindowTestHooks::setLibraryRootDirectory(w.get(), QStringLiteral("DualViews"), dualLib);
+    auto viewFile = [&](const char *view) {
+        return QFileInfo(MainWindowTestHooks::getViewPath(w.get(), QStringLiteral("DualViews"),
+                                                          QStringLiteral("cell"), QString::fromLatin1(view)))
+            .fileName();
+    };
+    QCOMPARE(viewFile("sch"), QStringLiteral("cell.sch"));
+    QCOMPARE(viewFile("qsch"), QStringLiteral("cell.qsch"));
+    QCOMPARE(viewFile("schematic"), QStringLiteral("cell.schematic.room"));
+    QCOMPARE(viewFile("sym"), QStringLiteral("cell.sym"));
+    QCOMPARE(viewFile("symbol"), QStringLiteral("cell.symbol.room"));
+    QCOMPARE(viewFile("gds"), QStringLiteral("cell.gds"));
+    QCOMPARE(viewFile("gdsii"), QStringLiteral("cell.gdsii"));
+    QCOMPARE(viewFile("oas"), QStringLiteral("cell.oas"));
+    QCOMPARE(viewFile("oasis"), QStringLiteral("cell.oasis"));
+    QCOMPARE(viewFile("layout"), QStringLiteral("cell.layout.room"));
 }
 
 void MainWindowCoverageExpansionTest::mainWindow_searches_toggles_gitStatus_and_infoSlots()

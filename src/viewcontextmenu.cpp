@@ -6,6 +6,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QPair>
+#include <QSet>
 #include <QSettings>
 #include <QMouseEvent>
 #include <QTextStream>
@@ -2051,8 +2053,57 @@ void MainWindow::removeSelectedView()
         return;
     }
 
+    // Prefer paths stored on the tree item (GDS/OAS/ROOM/emsetup) so Permanent delete
+    // removes the file the UI actually bound — not a normalized alias (Door #35).
+    QList<QPair<QString, QString>> viewDeletes; // viewName → path
+    for(QTreeWidgetItem *item : items) {
+        if(!item || item->parent()) {
+            continue;
+        }
+        const QString viewName = item->text(0).trimmed();
+        if(viewName.isEmpty() || !viewNames.contains(viewName)) {
+            continue;
+        }
+        QString path = item->data(0, RoleGdsPath).toString();
+        if(path.isEmpty()) {
+            path = item->data(0, RoleOasPath).toString();
+        }
+        if(path.isEmpty()) {
+            path = item->data(0, RoleLStreamPath).toString();
+        }
+        if(path.isEmpty()) {
+            path = item->data(0, RoleCorePath).toString();
+        }
+        if(path.isEmpty()) {
+            path = item->data(0, RoleEmSetupPath).toString();
+        }
+        if(path.isEmpty()) {
+            path = getViewPath(libName, groupName, viewName);
+        }
+        viewDeletes.append(qMakePair(viewName, path));
+    }
+
+    QStringList pathPreview;
+    for(const auto &entry : viewDeletes) {
+        if(!entry.second.isEmpty()) {
+            pathPreview << entry.second;
+        }
+    }
+    for(QTreeWidgetItem *item : variantItems) {
+        if(!item) {
+            continue;
+        }
+        const QString path = item->data(0, RoleEmSetupPath).toString();
+        if(!path.isEmpty()) {
+            pathPreview << path;
+        }
+    }
+
     bool deleteFiles = false;
-    if(!promptDeleteChoice(&deleteFiles)) {
+    const QString detail = pathPreview.isEmpty()
+            ? QString()
+            : tr("On-disk path(s):\n%1").arg(pathPreview.join(QLatin1Char('\n')));
+    if(!promptDeleteChoice(&deleteFiles, detail)) {
         return;
     }
 
@@ -2079,9 +2130,16 @@ void MainWindow::removeSelectedView()
         changed = true;
     }
 
-    for(const QString &viewName : viewNames) {
+    QSet<QString> removedViews;
+    for(const auto &entry : viewDeletes) {
+        const QString &viewName = entry.first;
+        const QString &viewPath = entry.second;
+        if(removedViews.contains(viewName)) {
+            continue;
+        }
+        removedViews.insert(viewName);
+
         const QString key = getLibraryKeyPrefix() + libName + "/" + groupName + "/" + viewName;
-        const QString viewPath = getViewPath(libName, groupName, viewName);
 
         if(deleteFiles && !viewPath.isEmpty() && QFileInfo(viewPath).exists()) {
             info(QString("Removing view '%1'").arg(viewPath));
