@@ -19,6 +19,17 @@ QString cellNameFromSource(const QString &sourcePath)
     return QFileInfo(sourcePath).completeBaseName().trimmed();
 }
 
+QString roomLockSidecarPath(const QString &filePath)
+{
+    const QFileInfo info(filePath);
+    return info.dir().filePath(QLatin1Char('.') + info.fileName() + QStringLiteral(".room-lock"));
+}
+
+void removeRoomLockSidecar(const QString &filePath)
+{
+    QFile::remove(roomLockSidecarPath(filePath));
+}
+
 /*! Door #38: write converter output to a sibling temp file, then replace the
  *  destination only after success. Keeps an existing file as ``*.bak``. */
 bool promoteConvertedTemp(const QString &tempPath,
@@ -28,6 +39,7 @@ bool promoteConvertedTemp(const QString &tempPath,
     const QFileInfo tempInfo(tempPath);
     if (!tempInfo.exists() || !tempInfo.isFile() || tempInfo.size() <= 0) {
         QFile::remove(tempPath);
+        removeRoomLockSidecar(tempPath);
         if (errorMessage) {
             *errorMessage = QStringLiteral("Converter finished but output file is missing.");
         }
@@ -42,6 +54,7 @@ bool promoteConvertedTemp(const QString &tempPath,
             // Fall back to copy+remove when rename is blocked (Windows locks).
             if (!QFile::copy(destinationPath, bakPath) || !QFile::remove(destinationPath)) {
                 QFile::remove(tempPath);
+                removeRoomLockSidecar(tempPath);
                 if (errorMessage) {
                     *errorMessage =
                         QStringLiteral("Failed to back up existing cell view:\n%1").arg(destinationPath);
@@ -54,6 +67,7 @@ bool promoteConvertedTemp(const QString &tempPath,
     if (!QFile::rename(tempPath, destinationPath)) {
         if (!QFile::copy(tempPath, destinationPath)) {
             QFile::remove(tempPath);
+            removeRoomLockSidecar(tempPath);
             if (hadExisting) {
                 QFile::rename(bakPath, destinationPath);
             }
@@ -65,6 +79,7 @@ bool promoteConvertedTemp(const QString &tempPath,
         }
         QFile::remove(tempPath);
     }
+    removeRoomLockSidecar(tempPath);
     return true;
 }
 

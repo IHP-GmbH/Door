@@ -2887,10 +2887,54 @@ void MainWindow::gitCommitChanges()
     if (!ok || message.isEmpty())
         return;
 
-    QProcess git;
-    git.setWorkingDirectory(getCurrentGitPathForItem());
+    const QString gitRoot = getCurrentGitPathForItem();
+    if (!gitRoot.isEmpty()) {
+        const QString gitignorePath = QDir(gitRoot).filePath(QStringLiteral(".gitignore"));
+        QString gitignore;
+        QFile gitignoreFile(gitignorePath);
+        if (gitignoreFile.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            gitignore = QString::fromUtf8(gitignoreFile.readAll());
+            gitignoreFile.close();
+        }
+        if (!gitignore.contains(QLatin1String(".*.room-lock"))
+            && !gitignore.contains(QLatin1String("*.room-lock"))) {
+            if (!gitignore.isEmpty() && !gitignore.endsWith(QLatin1Char('\n'))) {
+                gitignore += QLatin1Char('\n');
+            }
+            gitignore += QStringLiteral(".*.room-lock\n");
+            if (gitignoreFile.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+                gitignoreFile.write(gitignore.toUtf8());
+                gitignoreFile.close();
+            }
+        }
+    }
 
-    git.start("git", QStringList() << "add" << ".");
+    QProcess git;
+    git.setWorkingDirectory(gitRoot);
+
+    git.start("git", QStringList() << "ls-files" << "-z");
+    git.waitForFinished();
+    const QByteArray tracked = git.readAllStandardOutput();
+    QStringList trackedLocks;
+    for (const QByteArray &entry : tracked.split('\0')) {
+        if (entry.isEmpty()) {
+            continue;
+        }
+        const QString path = QString::fromUtf8(entry);
+        if (path.endsWith(QLatin1String(".room-lock"), Qt::CaseInsensitive)) {
+            trackedLocks.append(path);
+        }
+    }
+    if (!trackedLocks.isEmpty()) {
+        QStringList rmArgs;
+        rmArgs << QStringLiteral("rm") << QStringLiteral("--cached") << QStringLiteral("--ignore-unmatch")
+               << QStringLiteral("--");
+        rmArgs << trackedLocks;
+        git.start("git", rmArgs);
+        git.waitForFinished();
+    }
+
+    git.start("git", QStringList() << "add" << "-A" << "--" << ".");
     git.waitForFinished();
 
     git.start("git", QStringList() << "commit" << "-m" << message);

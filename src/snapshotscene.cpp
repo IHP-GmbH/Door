@@ -3,6 +3,7 @@
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 
 #include <algorithm>
@@ -362,17 +363,23 @@ QString gdsSnapshotRoomPath(const QString &gdsPath)
     const room::GdsStreamImportResult result =
         room::importGdsStreamToRoom(gdsPath.toStdString(), partial.toStdString(),
                                     info.completeBaseName().toStdString());
+    const QFileInfo partialInfo(partial);
+    const QString partialLock =
+        partialInfo.dir().filePath(QLatin1Char('.') + partialInfo.fileName() + QStringLiteral(".room-lock"));
     if (!result.errors.empty() || !QFileInfo::exists(partial)) {
         QFile::remove(partial);
+        QFile::remove(partialLock);
         throw std::runtime_error(result.errors.empty() ? std::string("GDS import failed")
                                                        : result.errors.front());
     }
     if (!QFile::rename(partial, roomPath)) {
         QFile::remove(partial);
+        QFile::remove(partialLock);
         if (!QFileInfo::exists(roomPath)) {
             throw std::runtime_error("Cannot write snapshot cache file");
         }
     }
+    QFile::remove(partialLock);
     return roomPath;
 }
 

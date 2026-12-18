@@ -44,6 +44,10 @@ ui_*.h
 *.tmp
 *.cache
 
+# ROOM safeSave flock sidecars
+*.room-lock
+.*.room-lock
+
 # --- Doxygen output ---
 docs/html/
 docs/latex/

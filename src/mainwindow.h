@@ -19,6 +19,7 @@ class QJsonObject;
 #include <QHash>
 #include <QPair>
 #include <QSet>
+#include <QStringList>
 #include <QTimer>
 #include <QDateTime>
 #include <QVector>
@@ -738,6 +739,7 @@ private:
     QTimer                              *m_coreLockPollTimer = nullptr;    /*!< Periodic stale-lock cleanup (WSL PID checks). */
     QList<QPair<QString, QString>>      m_wildcardDefines;               /*!< define() entries using trailing /* wildcards. */
     QList<DoorPdkInfo>                  m_loadedPdks;                    /*!< PDK roots from pdk() / Add PDK. */
+    QStringList                         m_projectFileComments;           /*!< User `#` comment lines kept across project save. */
 
     QHash<QString, std::shared_ptr<GdsCacheEntry>> m_gdsCache;             /*!< GDS hierarchy cache: abs path -> entry. */
     QHash<QString, std::shared_ptr<OasCacheEntry>> m_oasCache;             /*!< OASIS hierarchy cache: abs path -> entry. */

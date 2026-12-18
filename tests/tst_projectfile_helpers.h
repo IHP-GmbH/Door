@@ -24,6 +24,7 @@ private slots:
     void gdsOnlyCellSurvivesSaveReopen(); //!< Door#23 regression
     void missingSchematicToolNamesPathAndSetting();
     void renameKeepsSiblingAttachesAndMissingDefines(); //!< Door#39
+    void saveKeepsAbsolutePathsAndComments(); //!< Door#42
 };
 
 #endif // TST_PROJECTFILE_HELPERS_H

@@ -675,3 +675,48 @@ void ProjectFileHelpersTest::renameKeepsSiblingAttachesAndMissingDefines()
         QVERIFY2(text.contains(QStringLiteral("define(\"onServer\"")), qPrintable(text));
     }
 }
+
+/*!*********************************************************************************************************************
+ * \brief Door #42: keep absolute library paths outside the project and preserve user comments.
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::saveKeepsAbsolutePathsAndComments()
+{
+    QTemporaryDir projectDir;
+    QTemporaryDir outsideDir;
+    QVERIFY(projectDir.isValid());
+    QVERIFY(outsideDir.isValid());
+
+    const QString lib = outsideDir.path() + QStringLiteral("/onServer");
+    QVERIFY(QDir().mkpath(lib + QStringLiteral("/cell")));
+    {
+        QFile view(lib + QStringLiteral("/cell/cell.layout.room"));
+        QVERIFY(view.open(QIODevice::WriteOnly));
+        view.write("room");
+    }
+
+    const QString proj = projectDir.path() + QStringLiteral("/demo.projects");
+    {
+        QFile f(proj);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        QTextStream out(&f);
+        out << "# KLayout library definition file\n";
+        out << "# my project\n";
+        out << "define(\"onServer\", \"" << QDir::fromNativeSeparators(lib) << "\");\n";
+    }
+
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+    MainWindowTestHooks::loadProjectFile(&w, proj);
+    MainWindowTestHooks::saveProjectFile(&w, proj);
+
+    QFile saved(proj);
+    QVERIFY(saved.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString text = QString::fromUtf8(saved.readAll());
+    QVERIFY2(text.contains(QStringLiteral("# my project")), qPrintable(text));
+    const QString absNative = QDir::toNativeSeparators(QFileInfo(lib).absoluteFilePath());
+    const QString absUnix = QDir::fromNativeSeparators(absNative);
+    QString escapedNative = absNative;
+    escapedNative.replace(QLatin1String("\\"), QLatin1String("\\\\"));
+    QVERIFY2(text.contains(escapedNative) || text.contains(absUnix), qPrintable(text));
+    QVERIFY2(!text.contains(QStringLiteral("../")), qPrintable(text));
+}
