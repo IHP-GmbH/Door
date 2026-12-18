@@ -2388,14 +2388,31 @@ QString MainWindow::getCurrentViewName() const
 QString MainWindow::getCurrentGroupPath(const QString &viewName, bool toBeCreated)
 {
     Q_UNUSED(viewName);
-    Q_UNUSED(toBeCreated);
 
-    QString libPath = getCurrentLibraryPath();
-    if(!QFileInfo(libPath).exists() || !QFileInfo(libPath).isFile()) {
+    const QString libName = getCurrentLibraryName();
+    const QString groupName = getCurrentGroupName();
+    if(libName.isEmpty() || groupName.isEmpty()) {
         return QString();
     }
 
-    return libPath;
+    const QString libRoot = getLibraryPath(libName);
+    if(libRoot.isEmpty()) {
+        return QString();
+    }
+
+    // Legacy single-file libraries still expose the file path itself.
+    if(QFileInfo(libRoot).isFile()) {
+        return QDir::toNativeSeparators(libRoot);
+    }
+
+    const QString cellDir = QDir(libRoot).filePath(groupName);
+    if(QDir(cellDir).exists()) {
+        return QDir::toNativeSeparators(cellDir);
+    }
+    if(toBeCreated && QDir().mkpath(cellDir)) {
+        return QDir::toNativeSeparators(cellDir);
+    }
+    return QString();
 }
 
 /*!*******************************************************************************************************************
@@ -2839,7 +2856,9 @@ void MainWindow::loadViews(const QString &libName, const QString &groupName)
         else if(isEmSetupViewName(viewName)) {
             configureEmSetupViewTreeItem(viewItem, viewPath);
         }
-        else if(isRoomViewName(viewName)) {
+        else if(isRoomViewName(viewName)
+                && viewPath.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive)) {
+            // Native sch/sym also match isRoomViewName(); only *.room is a CORE view.
             configureCoreViewTreeItem(viewItem, viewName, viewPath);
             applyCoreViewLockPresentation(viewItem, viewName, viewPath);
         }

@@ -481,6 +481,84 @@ void MainWindowCoverageExpansionTest::hooks_getViewPath_andRepresentativeFile()
     QCOMPARE(viewFile("layout"), QStringLiteral("cell.layout.room"));
 }
 
+void MainWindowCoverageExpansionTest::hooks_schOnlyCellAndCopyPaste()
+{
+    // Door #40: .sch-only cells must appear as views; cell/view paste uses <lib>/<cell>/.
+    TempProject temp = createTempProjectCopy();
+    QVERIFY2(temp.dir.get(), "temp project");
+    std::unique_ptr<MainWindow> w(createWindowForTempProject(temp.projectFile));
+    QVERIFY2(w.get(), "MainWindow");
+
+    const QString libA = temp.dir->path() + QStringLiteral("/LibA");
+    const QString libB = temp.dir->path() + QStringLiteral("/LibB");
+    const QString cellA = libA + QStringLiteral("/amplifier");
+    const QString cellOther = libB + QStringLiteral("/other");
+    QVERIFY(QDir().mkpath(cellA));
+    QVERIFY(QDir().mkpath(cellOther));
+    {
+        QFile f(cellA + QStringLiteral("/amplifier.sch"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.write("xschem-sch") > 0);
+    }
+    {
+        // Discoverable placeholder so 'other' appears in the cell list.
+        QFile f(cellOther + QStringLiteral("/other.gds"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.write("gds") > 0);
+    }
+
+    MainWindowTestHooks::setLibraryRootDirectory(w.get(), QStringLiteral("LibA"), libA);
+    MainWindowTestHooks::setLibraryRootDirectory(w.get(), QStringLiteral("LibB"), libB);
+    MainWindowTestHooks::loadLibraries(w.get());
+
+    const QStringList views =
+        MainWindowTestHooks::getCurrentViews(w.get(), QStringLiteral("LibA"),
+                                             QStringLiteral("amplifier"));
+    QVERIFY2(views.contains(QStringLiteral("sch")), qPrintable(views.join(QLatin1Char(','))));
+    const QString schPath = MainWindowTestHooks::getViewPath(
+        w.get(), QStringLiteral("LibA"), QStringLiteral("amplifier"), QStringLiteral("sch"));
+    QCOMPARE(QFileInfo(schPath).fileName(), QStringLiteral("amplifier.sch"));
+
+    QTreeWidget *treeLibs = w->findChild<QTreeWidget *>("treeLibs");
+    QListWidget *listGroups = w->findChild<QListWidget *>("listGroups");
+    QVERIFY(treeLibs);
+    QVERIFY(listGroups);
+
+    auto selectLib = [&](const QString &name) -> bool {
+        for(int i = 0; i < treeLibs->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *it = treeLibs->topLevelItem(i);
+            if(it && it->text(0) == name) {
+                treeLibs->setCurrentItem(it);
+                return true;
+            }
+        }
+        return false;
+    };
+    auto selectCell = [&](const QString &name) -> bool {
+        for(int i = 0; i < listGroups->count(); ++i) {
+            if(listGroups->item(i)->text() == name) {
+                listGroups->setCurrentRow(i);
+                return true;
+            }
+        }
+        return false;
+    };
+
+    QVERIFY2(selectLib(QStringLiteral("LibB")), "LibB in tree");
+    MainWindowTestHooks::addGroupToBeCopied(w.get(), QStringLiteral("amplifier"), cellA);
+    MainWindowTestHooks::pasteSelectedData(w.get());
+
+    const QString pastedSch = libB + QStringLiteral("/amplifier/amplifier.sch");
+    QVERIFY2(QFileInfo::exists(pastedSch), qPrintable(pastedSch));
+
+    MainWindowTestHooks::loadGroups(w.get(), QStringLiteral("LibB"));
+    QVERIFY2(selectCell(QStringLiteral("other")), "other cell selected");
+    MainWindowTestHooks::addViewToBeCopied(w.get(), pastedSch);
+    MainWindowTestHooks::pasteSelectedData(w.get());
+    QVERIFY2(QFileInfo::exists(cellOther + QStringLiteral("/other.sch")),
+             "view paste must write <cell>/<cell>.sch");
+}
+
 void MainWindowCoverageExpansionTest::mainWindow_searches_toggles_gitStatus_and_infoSlots()
 {
     TempProject temp = createTempProjectCopy();

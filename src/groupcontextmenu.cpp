@@ -305,16 +305,17 @@ void MainWindow::showGroupInfo()
         return;
     }
 
-    QString libPath = getCurrentLibraryPath();
-    if(!QFileInfo(libPath).isDir()) {
+    const QString libName = getCurrentLibraryName();
+    if(libName.isEmpty()) {
         return;
     }
 
-    QStringList views = getCurrentViews(libPath, groupName);
-
+    const QStringList views = getCurrentViews(libName, groupName);
     foreach(const QString &viewName, views) {
-        QString groupPath = QDir::toNativeSeparators(libPath + "/" + viewName + "/" + groupName + "." + viewName);
-        showFolderInfo("Cell", groupName, groupPath, false);
+        const QString viewPath = getViewPath(libName, groupName, viewName);
+        if(!viewPath.isEmpty()) {
+            showFolderInfo("Cell", groupName, viewPath, false);
+        }
     }
 }
 
@@ -540,22 +541,30 @@ void MainWindow::convertSelectedGroupsToRoom()
  **********************************************************************************************************************/
 void MainWindow::copySelectedGroup()
 {
-    QString libPath = getCurrentLibraryPath();
-    if(!QFileInfo(libPath).exists()) {
+    const QString libName = getCurrentLibraryName();
+    if(libName.isEmpty()) {
         return;
     }
 
-    QString guiGroupName = getCurrentGroupName();
+    const QString guiGroupName = getCurrentGroupName();
     if(guiGroupName.isEmpty()) {
         return;
     }
 
-    QStringList groups = getCurrentGroups(libPath);
-
-    if(groups.count()) {
-        m_copyData.clear();
-        addGroupToBeCopied(guiGroupName, libPath);
+    QString cellDir = resolveCellDirectory(libName, guiGroupName);
+    if(cellDir.isEmpty() || !QFileInfo(cellDir).isDir()) {
+        const QString libRoot = getLibraryPath(libName);
+        if(!libRoot.isEmpty()) {
+            cellDir = QDir::toNativeSeparators(QDir(libRoot).filePath(guiGroupName));
+        }
     }
+    if(!QFileInfo(cellDir).isDir()) {
+        error(tr("Cell folder not found for '%1'.").arg(guiGroupName), false);
+        return;
+    }
+
+    m_copyData.clear();
+    addGroupToBeCopied(guiGroupName, cellDir);
 }
 
 /*!*********************************************************************************************************************

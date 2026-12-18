@@ -153,6 +153,59 @@ public:
         return w->resolveCellDirectory(libName, groupName);
     }
 
+    static QString getCurrentGroupPath(MainWindow *w,
+                                       const QString &viewName,
+                                       bool toBeCreated = false)
+    {
+        return w->getCurrentGroupPath(viewName, toBeCreated);
+    }
+
+    static QStringList getCurrentViews(MainWindow *w,
+                                       const QString &libName,
+                                       const QString &groupName)
+    {
+        return w->getCurrentViews(libName, groupName);
+    }
+
+    static void copySelectedGroup(MainWindow *w)
+    {
+        w->copySelectedGroup();
+    }
+
+    static void pasteSelectedData(MainWindow *w)
+    {
+        w->pasteSelectedData();
+    }
+
+    static void addViewToBeCopied(MainWindow *w, const QString &viewPath)
+    {
+        w->m_copyData.clear();
+        w->addViewToBeCopied(viewPath);
+    }
+
+    static void addGroupToBeCopied(MainWindow *w,
+                                   const QString &groupName,
+                                   const QString &groupPath)
+    {
+        w->m_copyData.clear();
+        w->addGroupToBeCopied(groupName, groupPath);
+    }
+
+    static void loadViews(MainWindow *w, const QString &libName, const QString &groupName)
+    {
+        w->loadViews(libName, groupName);
+    }
+
+    static void loadGroups(MainWindow *w, const QString &libName)
+    {
+        w->loadGroups(libName);
+    }
+
+    static void loadLibraries(MainWindow *w)
+    {
+        w->loadLibraries();
+    }
+
     static QString resolveEmSetupModelPy(MainWindow *w, const QString &libName,
                                          const QString &groupName)
     {
