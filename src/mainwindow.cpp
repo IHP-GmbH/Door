@@ -35,8 +35,11 @@
 #include <QStandardPaths>
 #include <QRegularExpression>
 #include <QSplitter>
+#include <QBrush>
+#include <QColor>
 #include <QHash>
 #include <QMap>
+#include <QSet>
 
 #include <QListWidgetItem>
 #include <QVBoxLayout>
@@ -1056,7 +1059,19 @@ QMap<QString, QString> MainWindow::getCurrentLibraries() const
         }
 
         const QString filePath = m_properties->get<QString>(key).trimmed();
+        if(filePath.isEmpty()) {
+            continue;
+        }
         QFileInfo fi(filePath);
+
+        // Door #39: keep root defines whose path is temporarily missing (USB/network).
+        if(pos < 0 && !fi.exists()) {
+            if(!libMap.contains(libName)) {
+                libMap[libName] = QDir::toNativeSeparators(filePath);
+            }
+            continue;
+        }
+
         if(!fi.exists()) {
             continue;
         }
@@ -1454,6 +1469,10 @@ QString MainWindow::getLibraryPath(const QString &libName) const
         if(rootInfo.exists() && rootInfo.isDir()) {
             return QDir::toNativeSeparators(rootInfo.absoluteFilePath());
         }
+        // Remembered define whose folder is offline (Door #39).
+        if(!rootPath.isEmpty() && !rootInfo.exists()) {
+            return QDir::toNativeSeparators(rootPath);
+        }
     }
 
     const QMap<QString, PropertyItem*> propItems = m_properties->getMap();
@@ -1526,10 +1545,21 @@ void MainWindow::removeLibraryPropertyKeys(const QString &libName)
 
     clearTechLibraryAttach(libName);
 
+    // Drop this library only from other designs' attach lists (keep their other techs).
     const QList<QPair<QString, QString>> attaches = getTechLibraryAttaches();
+    QSet<QString> designsUpdated;
     for(const QPair<QString, QString> &attach : attaches) {
-        if(attach.second == libName) {
+        if(attach.second != libName || designsUpdated.contains(attach.first)) {
+            continue;
+        }
+        designsUpdated.insert(attach.first);
+        QStringList techs = getTechLibraryAttachList(attach.first);
+        techs.removeAll(libName);
+        if(techs.isEmpty()) {
             clearTechLibraryAttach(attach.first);
+        } else {
+            m_properties->set(techAttachPropertyKey(attach.first),
+                              techs.join(QLatin1Char(';')));
         }
     }
 }
@@ -2898,6 +2928,12 @@ void MainWindow::loadLibraries()
         QTreeWidgetItem *item = new QTreeWidgetItem;
         item->setText(0, libName);
         item->setFlags(item->flags() | Qt::ItemIsEditable);
+        const QString libPath = it.value();
+        item->setToolTip(0, libPath);
+        if(!libPath.isEmpty() && !QFileInfo(libPath).exists()) {
+            item->setForeground(0, QBrush(QColor(128, 128, 128)));
+            item->setToolTip(0, tr("%1\n(not found)").arg(libPath));
+        }
         m_ui->treeLibs->addTopLevelItem(item);
     }
 
@@ -6310,7 +6346,7 @@ void MainWindow::saveProjectFileQuiet(const QString &fileName)
         return;
     }
     m_ignoreProjectFileChange = true;
-    if(!saveProjectEntriesToFile(fileName, getCurrentProjectEntries())) {
+    if(!saveProjectEntriesToFile(fileName, getCurrentProjectEntries(), true)) {
         QTimer::singleShot(100, this, [this]() {
             m_ignoreProjectFileChange = false;
         });
@@ -7742,14 +7778,37 @@ bool MainWindow::renameLibraryInternal(const QString &oldName,
         wildcard.second = rewritePathPrefix(wildcard.second, oldLibPath, newLibPath);
     }
 
-    const QList<QPair<QString, QString>> attaches = getTechLibraryAttaches();
-    for(const QPair<QString, QString> &attach : attaches) {
-        if(attach.first == oldName) {
-            clearTechLibraryAttach(oldName);
-            addTechLibraryAttach(newName, attach.second);
-        } else if(attach.second == oldName) {
-            clearTechLibraryAttach(attach.first);
-            addTechLibraryAttach(attach.first, newName);
+    // Door #39: rewrite attach names in place — do not clearTechLibraryAttach() per
+    // match (that wiped every other attach of the same design library).
+    {
+        const QList<QPair<QString, QString>> attaches = getTechLibraryAttaches();
+        QStringList designOrder;
+        QMap<QString, QStringList> techsByDesign;
+        QSet<QString> oldDesignKeys;
+
+        for(const QPair<QString, QString> &attach : attaches) {
+            oldDesignKeys.insert(attach.first);
+            const QString design = (attach.first == oldName) ? newName : attach.first;
+            const QString tech = (attach.second == oldName) ? newName : attach.second;
+            if(!techsByDesign.contains(design)) {
+                designOrder.append(design);
+            }
+            if(!techsByDesign[design].contains(tech)) {
+                techsByDesign[design].append(tech);
+            }
+        }
+
+        for(const QString &design : oldDesignKeys) {
+            clearTechLibraryAttach(design);
+        }
+        clearTechLibraryAttach(oldName);
+
+        for(const QString &design : designOrder) {
+            const QStringList techs = techsByDesign.value(design);
+            if(!techs.isEmpty()) {
+                m_properties->set(techAttachPropertyKey(design),
+                                  techs.join(QLatin1Char(';')));
+            }
         }
     }
 

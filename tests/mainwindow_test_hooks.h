@@ -318,6 +318,11 @@ public:
         return w->getTechLibraryAttachList(libraryName);
     }
 
+    static QList<QPair<QString, QString>> getTechLibraryAttaches(MainWindow *w)
+    {
+        return w->getTechLibraryAttaches();
+    }
+
     static QStringList getDesignLibrariesUsingTech(MainWindow *w, const QString &techLibraryName)
     {
         return w->getDesignLibrariesUsingTech(techLibraryName);

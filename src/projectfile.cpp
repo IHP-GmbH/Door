@@ -274,6 +274,9 @@ void MainWindow::loadProjectFile(const QString &fileName)
 
         if(!fi.exists()) {
             error(QString("Library path does not exist for '%1': %2").arg(libName, libPath));
+            // Door #39: keep the define in memory so Save does not drop it while offline.
+            setLibraryRootDirectory(libName, libPath);
+            loadedLibraries.insert(libName);
             continue;
         }
 
@@ -701,9 +704,15 @@ QList<QPair<QString, QString>> MainWindow::getCurrentProjectEntries() const
                 continue;
             }
             const QString rootPath = m_properties->get<QString>(key).trimmed();
+            if(rootPath.isEmpty()) {
+                continue;
+            }
             const QFileInfo rootInfo(rootPath);
             if(rootInfo.exists() && rootInfo.isDir()) {
                 directoryRoots.insert(libName, QDir::toNativeSeparators(rootInfo.absoluteFilePath()));
+            } else if(!rootInfo.exists()) {
+                // Temporarily missing folder (USB/network) — still emit define on save.
+                directoryRoots.insert(libName, QDir::toNativeSeparators(rootPath));
             }
             continue;
         }
@@ -751,8 +760,10 @@ QList<QPair<QString, QString>> MainWindow::getCurrentProjectEntries() const
             root = QDir::toNativeSeparators(libdefine::commonLibraryRootFromViewPaths(views));
         }
 
-        if(!root.isEmpty() && QFileInfo(root).isDir()) {
-            const QString rootNative = QDir::toNativeSeparators(QFileInfo(root).absoluteFilePath());
+        if(!root.isEmpty() && (QFileInfo(root).isDir() || !QFileInfo(root).exists())) {
+            const QString rootNative = QFileInfo(root).exists()
+                ? QDir::toNativeSeparators(QFileInfo(root).absoluteFilePath())
+                : QDir::toNativeSeparators(root);
             entries.append(qMakePair(libName, rootNative));
             emittedLibs.insert(libName);
 
@@ -942,7 +953,8 @@ void MainWindow::saveProjectFile(const QString &fileName)
 
     m_ignoreProjectFileChange = true;
 
-    if (!saveProjectEntriesToFile(fileName, getCurrentProjectEntries())) {
+    // keepMissingPaths: offline USB/network defines must survive Save (Door #39).
+    if (!saveProjectEntriesToFile(fileName, getCurrentProjectEntries(), true)) {
         QTimer::singleShot(100, this, [this]() {
             m_ignoreProjectFileChange = false;
         });

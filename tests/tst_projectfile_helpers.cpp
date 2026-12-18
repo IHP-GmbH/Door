@@ -599,3 +599,79 @@ void ProjectFileHelpersTest::missingSchematicToolNamesPathAndSetting()
     QVERIFY2(log.contains(QStringLiteral("Schematic tool is not executable: ") + notExecutable), qPrintable(log));
 #endif
 }
+
+/*!*********************************************************************************************************************
+ * \brief Door #39: rename keeps sibling attach() lines; missing define() survives Save.
+ **********************************************************************************************************************/
+void ProjectFileHelpersTest::renameKeepsSiblingAttachesAndMissingDefines()
+{
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString root = td.path();
+
+    auto mkLib = [&](const QString &name) {
+        const QString lib = root + QLatin1Char('/') + name;
+        QVERIFY(QDir().mkpath(lib + QStringLiteral("/cell")));
+        QFile f(lib + QStringLiteral("/cell/cell.layout.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+        MainWindowTestHooks::setLibraryRootDirectory(&w, name, lib);
+    };
+    mkLib(QStringLiteral("analogLib"));
+    mkLib(QStringLiteral("commonLib"));
+    mkLib(QStringLiteral("EMTest"));
+    mkLib(QStringLiteral("techA"));
+
+    MainWindowTestHooks::addTechLibraryAttach(&w, QStringLiteral("EMTest"), QStringLiteral("analogLib"));
+    MainWindowTestHooks::addTechLibraryAttach(&w, QStringLiteral("EMTest"), QStringLiteral("commonLib"));
+    MainWindowTestHooks::addTechLibraryAttach(&w, QStringLiteral("EMTest"), QStringLiteral("techA"));
+
+    QString err;
+    QVERIFY(MainWindowTestHooks::renameLibraryInternal(
+        &w, QStringLiteral("commonLib"), QStringLiteral("basics"), &err));
+    QVERIFY2(err.isEmpty(), qPrintable(err));
+
+    const QStringList techs =
+        MainWindowTestHooks::getTechLibraryAttachList(&w, QStringLiteral("EMTest"));
+    QVERIFY2(techs.contains(QStringLiteral("analogLib")), qPrintable(techs.join(QLatin1Char(','))));
+    QVERIFY2(techs.contains(QStringLiteral("basics")), qPrintable(techs.join(QLatin1Char(','))));
+    QVERIFY2(techs.contains(QStringLiteral("techA")), qPrintable(techs.join(QLatin1Char(','))));
+    QVERIFY2(!techs.contains(QStringLiteral("commonLib")), qPrintable(techs.join(QLatin1Char(','))));
+    QCOMPARE(techs.size(), 3);
+
+    // Missing library define must round-trip through Save.
+    const QString missingPath =
+        QDir::toNativeSeparators(root + QStringLiteral("/offline_drive/onServer"));
+    MainWindowTestHooks::setLibraryRootDirectory(&w, QStringLiteral("onServer"), missingPath);
+    QVERIFY(MainWindowTestHooks::getCurrentLibraries(&w).contains(QStringLiteral("onServer")));
+
+    const QString proj = root + QStringLiteral("/proj.projects");
+    MainWindowTestHooks::saveProjectFile(&w, proj);
+    {
+        QFile f(proj);
+        QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString text = QString::fromUtf8(f.readAll());
+        QVERIFY2(text.contains(QStringLiteral("define(\"onServer\"")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("attach(\"EMTest\", \"analogLib\")")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("attach(\"EMTest\", \"basics\")")), qPrintable(text));
+        QVERIFY2(text.contains(QStringLiteral("attach(\"EMTest\", \"techA\")")), qPrintable(text));
+    }
+
+    MainWindow w2(QString(), QString(), nullptr);
+    w2.setAttribute(Qt::WA_DontShowOnScreen, true);
+    MainWindowTestHooks::loadProjectFile(&w2, proj);
+    QVERIFY(MainWindowTestHooks::getCurrentLibraries(&w2).contains(QStringLiteral("onServer")));
+    QCOMPARE(MainWindowTestHooks::getLibraryPath(&w2, QStringLiteral("onServer")), missingPath);
+
+    const QString proj2 = root + QStringLiteral("/proj2.projects");
+    MainWindowTestHooks::saveProjectFile(&w2, proj2);
+    {
+        QFile f(proj2);
+        QVERIFY(f.open(QIODevice::ReadOnly | QIODevice::Text));
+        const QString text = QString::fromUtf8(f.readAll());
+        QVERIFY2(text.contains(QStringLiteral("define(\"onServer\"")), qPrintable(text));
+    }
+}
