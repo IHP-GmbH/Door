@@ -343,6 +343,55 @@ void MainWindowCoverageExpansionTest::hooks_removeDirAndCopyDir()
     QVERIFY(!QDir(tree.path()).exists());
 }
 
+void MainWindowCoverageExpansionTest::hooks_emSetupReplaceDirSafe()
+{
+    // Door #37: Attach Model / Copy must not wipe a setup when source == destination.
+    TempProject temp = createTempProjectCopy();
+    QVERIFY2(temp.dir.get(), "temp project");
+    std::unique_ptr<MainWindow> w(createWindowForTempProject(temp.projectFile));
+    QVERIFY2(w.get(), "MainWindow");
+
+    QTemporaryDir root;
+    QVERIFY(root.isValid());
+    const QString variant = root.path() + "/palace_cmim";
+    QVERIFY(QDir().mkpath(variant));
+    const QString modelPy = variant + "/palace_cmim.py";
+    const QString results = variant + "/run1.s2p";
+    {
+        QFile f(modelPy);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.write("print('model')\n") > 0);
+    }
+    {
+        QFile f(results);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.write("s2p") > 0);
+    }
+
+    QVERIFY(MainWindowTestHooks::emSetupPathsOverlap(w.get(), modelPy, variant));
+    QVERIFY(MainWindowTestHooks::emSetupPathsOverlap(w.get(), variant, variant));
+
+    QString err;
+    QVERIFY(!MainWindowTestHooks::replaceDirFromCopy(w.get(), variant, variant, &err));
+    QVERIFY2(QFileInfo::exists(results), "self-copy must not delete the setup");
+    QVERIFY2(QFileInfo::exists(modelPy), "self-copy must keep the model");
+
+    // External source → replace via staging keeps destination intact until copy works.
+    QTemporaryDir other;
+    QVERIFY(other.isValid());
+    const QString otherVariant = other.path() + "/incoming";
+    QVERIFY(QDir().mkpath(otherVariant));
+    {
+        QFile f(otherVariant + "/incoming.py");
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        QVERIFY(f.write("print('incoming')\n") > 0);
+    }
+    err.clear();
+    QVERIFY(MainWindowTestHooks::replaceDirFromCopy(w.get(), otherVariant, variant, &err));
+    QVERIFY(QFileInfo::exists(variant + "/incoming.py"));
+    QVERIFY2(!QFileInfo::exists(results), "successful replace may remove old results");
+}
+
 void MainWindowCoverageExpansionTest::hooks_expandShellVariables_detectView_generateCopyName()
 {
     TempProject temp = createTempProjectCopy();

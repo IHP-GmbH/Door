@@ -571,6 +571,17 @@ private:
     bool                                copyEmSetupModelBundle(const QString &sourceModelPy,
                                                                const QString &destVariantDir,
                                                                QString *errorMsg = nullptr) const;
+    /*! True if paths are the same directory/file or one is nested under the other. */
+    bool                                emSetupPathsOverlap(const QString &a,
+                                                            const QString &b) const;
+    /*! Copy srcDir to destDir via a sibling staging folder (no data loss if copy fails). */
+    bool                                replaceDirFromCopy(const QString &srcDir,
+                                                           const QString &destDir,
+                                                           QString *errorMsg = nullptr) const;
+    /*! Move stagingDir into destDir; keeps dest aside until the move succeeds. */
+    bool                                installStagedDirectory(const QString &stagingDir,
+                                                               const QString &destDir,
+                                                               QString *errorMsg = nullptr) const;
     bool                                pickTargetLibraryAndCell(QString *libOut,
                                                                  QString *cellOut,
                                                                  const QString &dialogTitle);

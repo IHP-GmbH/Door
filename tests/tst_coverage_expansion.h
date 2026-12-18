@@ -23,6 +23,7 @@ private slots:
     void initTestCase();
 
     void hooks_removeDirAndCopyDir();
+    void hooks_emSetupReplaceDirSafe();
     void hooks_expandShellVariables_detectView_generateCopyName();
     void hooks_getViewPath_andRepresentativeFile();
 

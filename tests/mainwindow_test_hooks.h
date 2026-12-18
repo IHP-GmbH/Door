@@ -159,6 +159,35 @@ public:
         return w->resolveEmSetupModelPy(libName, groupName);
     }
 
+    static bool emSetupPathsOverlap(MainWindow *w, const QString &a, const QString &b)
+    {
+        return w->emSetupPathsOverlap(a, b);
+    }
+
+    static bool replaceDirFromCopy(MainWindow *w,
+                                   const QString &srcDir,
+                                   const QString &destDir,
+                                   QString *errorMsg = nullptr)
+    {
+        return w->replaceDirFromCopy(srcDir, destDir, errorMsg);
+    }
+
+    static bool copyEmSetupModelBundle(MainWindow *w,
+                                       const QString &sourceModelPy,
+                                       const QString &destVariantDir,
+                                       QString *errorMsg = nullptr)
+    {
+        return w->copyEmSetupModelBundle(sourceModelPy, destVariantDir, errorMsg);
+    }
+
+    static bool installStagedDirectory(MainWindow *w,
+                                       const QString &stagingDir,
+                                       const QString &destDir,
+                                       QString *errorMsg = nullptr)
+    {
+        return w->installStagedDirectory(stagingDir, destDir, errorMsg);
+    }
+
     static QString resolvePreferredViewPath(MainWindow *w, const QString &libName,
                                             const QString &groupName,
                                             QString *viewNameOut = nullptr)

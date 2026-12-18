@@ -36,7 +36,63 @@
 #endif
 
 #include <QApplication>
+#include <QCoreApplication>
 #include <QEventLoop>
+
+namespace {
+
+QString emCanonicalPath(const QString &path)
+{
+    const QFileInfo fi(path);
+    const QString canonical = fi.canonicalFilePath();
+    if(!canonical.isEmpty()) {
+        return QDir::cleanPath(canonical);
+    }
+    return QDir::cleanPath(fi.absoluteFilePath());
+}
+
+Qt::CaseSensitivity emPathCaseSensitivity()
+{
+#ifdef Q_OS_WIN
+    return Qt::CaseInsensitive;
+#else
+    return Qt::CaseSensitive;
+#endif
+}
+
+bool emPathsEqual(const QString &a, const QString &b)
+{
+    return QString::compare(emCanonicalPath(a), emCanonicalPath(b), emPathCaseSensitivity()) == 0;
+}
+
+bool emPathContainedIn(const QString &path, const QString &dir)
+{
+    const QString p = emCanonicalPath(path);
+    const QString d = emCanonicalPath(dir);
+    if(p.isEmpty() || d.isEmpty()) {
+        return false;
+    }
+    if(QString::compare(p, d, emPathCaseSensitivity()) == 0) {
+        return true;
+    }
+    const QString rel = QDir(d).relativeFilePath(p);
+    return !rel.isEmpty()
+            && !rel.startsWith(QLatin1String(".."))
+            && !QFileInfo(rel).isAbsolute();
+}
+
+QString emSiblingTempName(const QString &destDir, const QString &tag)
+{
+    const QFileInfo destFi(destDir);
+    return QDir(destFi.absolutePath())
+        .filePath(destFi.fileName()
+                  + QLatin1Char('.')
+                  + tag
+                  + QLatin1Char('-')
+                  + QString::number(QCoreApplication::applicationPid()));
+}
+
+} // namespace
 
 /*!*********************************************************************************************************************
  * \brief Displays menu for view widget.
@@ -1343,6 +1399,107 @@ void MainWindow::refreshEmSetupVariantItems(QTreeWidgetItem *emItem) const
     }
 }
 
+bool MainWindow::emSetupPathsOverlap(const QString &a, const QString &b) const
+{
+    if(a.isEmpty() || b.isEmpty()) {
+        return false;
+    }
+    return emPathsEqual(a, b) || emPathContainedIn(a, b) || emPathContainedIn(b, a);
+}
+
+bool MainWindow::installStagedDirectory(const QString &stagingDir,
+                                        const QString &destDir,
+                                        QString *errorMsg) const
+{
+    if(stagingDir.isEmpty() || destDir.isEmpty()) {
+        if(errorMsg) {
+            *errorMsg = tr("Invalid staging or destination path.");
+        }
+        return false;
+    }
+    if(!QDir(stagingDir).exists()) {
+        if(errorMsg) {
+            *errorMsg = tr("Staged copy not found:\n%1").arg(stagingDir);
+        }
+        return false;
+    }
+    if(emSetupPathsOverlap(stagingDir, destDir)) {
+        if(errorMsg) {
+            *errorMsg = tr("Staging and destination overlap:\n%1\n%2")
+                            .arg(stagingDir, destDir);
+        }
+        return false;
+    }
+
+    const QString backup = emSiblingTempName(destDir, QStringLiteral("door-old"));
+    QDir(backup).removeRecursively();
+
+    if(QDir(destDir).exists()) {
+        if(!QDir().rename(destDir, backup)) {
+            if(errorMsg) {
+                *errorMsg = tr("Failed to move aside existing folder:\n%1").arg(destDir);
+            }
+            return false;
+        }
+    }
+
+    if(!QDir().rename(stagingDir, destDir)) {
+        if(QDir(backup).exists()) {
+            QDir().rename(backup, destDir);
+        }
+        if(errorMsg) {
+            *errorMsg = tr("Failed to install staged folder at:\n%1").arg(destDir);
+        }
+        return false;
+    }
+
+    if(QDir(backup).exists()) {
+        QDir(backup).removeRecursively();
+    }
+    return true;
+}
+
+bool MainWindow::replaceDirFromCopy(const QString &srcDir,
+                                    const QString &destDir,
+                                    QString *errorMsg) const
+{
+    if(srcDir.isEmpty() || destDir.isEmpty()) {
+        if(errorMsg) {
+            *errorMsg = tr("Invalid source or destination path.");
+        }
+        return false;
+    }
+    if(!QDir(srcDir).exists()) {
+        if(errorMsg) {
+            *errorMsg = tr("Source folder not found:\n%1").arg(srcDir);
+        }
+        return false;
+    }
+    if(emSetupPathsOverlap(srcDir, destDir)) {
+        if(errorMsg) {
+            *errorMsg = tr("Source and destination are the same folder (or one is inside the other):\n%1\n%2")
+                            .arg(srcDir, destDir);
+        }
+        return false;
+    }
+
+    const QString staging = emSiblingTempName(destDir, QStringLiteral("door-new"));
+    QDir(staging).removeRecursively();
+    copyDir(srcDir, staging);
+    if(!QDir(staging).exists()) {
+        if(errorMsg) {
+            *errorMsg = tr("Failed to stage copy to:\n%1").arg(staging);
+        }
+        return false;
+    }
+
+    if(!installStagedDirectory(staging, destDir, errorMsg)) {
+        QDir(staging).removeRecursively();
+        return false;
+    }
+    return true;
+}
+
 bool MainWindow::copyEmSetupModelBundle(const QString &sourceModelPy,
                                         const QString &destVariantDir,
                                         QString *errorMsg) const
@@ -1494,28 +1651,45 @@ void MainWindow::attachEmSetupModel()
     }
 
     const QString variantDir = QDir(emRoot).filePath(variant);
-    if(QDir(variantDir).exists()) {
-        if(libmanAutomatedTestRun()) {
-            QDir(variantDir).removeRecursively();
-        } else {
-            const auto reply = QMessageBox::question(
-                this,
-                tr("Attach Model"),
-                tr("Subview '%1' already exists. Replace its contents?").arg(variant),
-                QMessageBox::Yes | QMessageBox::No,
-                QMessageBox::No);
-            if(reply != QMessageBox::Yes) {
-                return;
-            }
-            if(!QDir(variantDir).removeRecursively()) {
-                error(tr("Failed to clear existing subview:\n%1").arg(variantDir), false);
-                return;
-            }
+    // Door #37: never wipe a subview that still holds the chosen model file.
+    if(emSetupPathsOverlap(QFileInfo(sourcePy).absoluteFilePath(), variantDir)
+       || emSetupPathsOverlap(QFileInfo(sourcePy).absolutePath(), variantDir)) {
+        error(tr("Source model is already inside the destination subview "
+                 "(or the paths overlap). Nothing was changed:\n%1")
+                  .arg(variantDir),
+              false);
+        return;
+    }
+
+    const bool destExists = QDir(variantDir).exists();
+    if(destExists && !libmanAutomatedTestRun()) {
+        const auto reply = QMessageBox::question(
+            this,
+            tr("Attach Model"),
+            tr("Subview '%1' already exists. Replace its contents?").arg(variant),
+            QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No);
+        if(reply != QMessageBox::Yes) {
+            return;
         }
     }
 
     QString err;
-    if(!copyEmSetupModelBundle(sourcePy, variantDir, &err)) {
+    if(destExists) {
+        // Stage into a sibling folder, then swap — a failed copy must not delete results.
+        const QString staging = emSiblingTempName(variantDir, QStringLiteral("door-new"));
+        QDir(staging).removeRecursively();
+        if(!copyEmSetupModelBundle(sourcePy, staging, &err)) {
+            QDir(staging).removeRecursively();
+            error(err.isEmpty() ? tr("Failed to copy model.") : err, false);
+            return;
+        }
+        if(!installStagedDirectory(staging, variantDir, &err)) {
+            QDir(staging).removeRecursively();
+            error(err.isEmpty() ? tr("Failed to install attached model.") : err, false);
+            return;
+        }
+    } else if(!copyEmSetupModelBundle(sourcePy, variantDir, &err)) {
         error(err.isEmpty() ? tr("Failed to copy model.") : err, false);
         return;
     }
@@ -1799,8 +1973,8 @@ void MainWindow::copyEmSetupSelection()
             error(tr("Source emsetup folder not found."), false);
             return;
         }
-        if (QFileInfo(srcRoot).absoluteFilePath() == QFileInfo(destEmRoot).absoluteFilePath()) {
-            info(tr("Source and destination emsetup are the same."));
+        if (emSetupPathsOverlap(srcRoot, destEmRoot)) {
+            info(tr("Source and destination emsetup are the same (or overlap). Nothing was changed."));
             return;
         }
         if (QDir(destEmRoot).exists()) {
@@ -1816,10 +1990,14 @@ void MainWindow::copyEmSetupSelection()
             QDir(srcRoot).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
         for (const QFileInfo &fi : srcVariants) {
             const QString destVariant = QDir(destEmRoot).filePath(fi.fileName());
-            if (QDir(destVariant).exists()) {
-                QDir(destVariant).removeRecursively();
+            QString copyErr;
+            if (!replaceDirFromCopy(fi.absoluteFilePath(), destVariant, &copyErr)) {
+                error(copyErr.isEmpty()
+                          ? tr("Failed to copy variant to '%1'.").arg(destVariant)
+                          : copyErr,
+                      false);
+                return;
             }
-            copyDir(fi.absoluteFilePath(), destVariant);
         }
         ensureEmSetupViewRegistered(targetLib, targetCell, destEmRoot);
         info(tr("Copied emsetup to %1/%2").arg(targetLib, targetCell));
@@ -1867,15 +2045,24 @@ void MainWindow::copyEmSetupSelection()
         }
 
         const QString destPath = QDir(destEmRoot).filePath(destName);
+        if (emSetupPathsOverlap(srcPath, destPath)) {
+            error(tr("Source and destination are the same folder (or overlap). "
+                     "Nothing was changed:\n%1")
+                      .arg(destPath),
+                  false);
+            continue;
+        }
         if (QDir(destPath).exists()) {
             if (!askUserForAction(tr("Replace existing variant '%1'?").arg(destName))) {
                 continue;
             }
-            QDir(destPath).removeRecursively();
         }
-        copyDir(srcPath, destPath);
-        if (!QDir(destPath).exists()) {
-            error(tr("Failed to copy variant to '%1'.").arg(destPath), false);
+        QString copyErr;
+        if (!replaceDirFromCopy(srcPath, destPath, &copyErr)) {
+            error(copyErr.isEmpty()
+                      ? tr("Failed to copy variant to '%1'.").arg(destPath)
+                      : copyErr,
+                  false);
             continue;
         }
         info(tr("Copied emsetup/%1 to %2/%3").arg(destName, targetLib, targetCell));
