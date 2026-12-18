@@ -1,0 +1,18 @@
+v {xschem version=3.4.4 file_version=1.2
+* analogLib SpGlobPar — Qucs .GLOBAL_PARAM section
+}
+G {type=netlist_commands
+template="name=SpGlobPar1 value=Nx=1"
+format=".global_param @value"
+qucs.type=SpGlobPar
+}
+K {}
+V {}
+S {}
+E {}
+L 4 -50 -20 50 -20 {}
+L 4 -50 -20 -50 20 {}
+L 4 -50 20 50 20 {}
+L 4 50 -20 50 20 {}
+T {SpGlobPar} -40 -8 0 0 0.28 0.28 {}
+T {@value} -40 8 0 0 0.2 0.2 {}

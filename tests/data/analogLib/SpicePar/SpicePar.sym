@@ -1,0 +1,18 @@
+v {xschem version=3.4.4 file_version=1.2
+* analogLib SpicePar — Qucs .PARAM section
+}
+G {type=netlist_commands
+template="name=SpicePar1 value=Nx=1"
+format=".param @value"
+qucs.type=SpicePar
+}
+K {}
+V {}
+S {}
+E {}
+L 4 -50 -20 50 -20 {}
+L 4 -50 -20 -50 20 {}
+L 4 -50 20 50 20 {}
+L 4 50 -20 50 20 {}
+T {SpicePar} -36 -8 0 0 0.3 0.3 {}
+T {@value} -40 8 0 0 0.2 0.2 {}
