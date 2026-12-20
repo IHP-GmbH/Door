@@ -2,7 +2,7 @@
 """DOOR Command Line driver ??? persistent ROOM REPL.
 
 Loaded by DOOR at startup (not meant to be run as __main__ alone).
-Exposes ``room``, ``load``, ``define``, and ``undefine`` in the session namespace.
+Exposes ``room``, ``load``, ``define``, ``undefine``, and ``get_path`` in the session namespace.
 """
 
 from __future__ import annotations
@@ -55,9 +55,27 @@ def undefine(library, path):
     return abs_path
 
 
+def get_path():
+    """
+    Path of the current DOOR selection, with forward slashes.
+
+    Selected view file, otherwise the cell's preferred view file, otherwise
+    the library or PDK root. Safe to use as room.open(get_path()).
+    """
+    _emit("get_path")
+    line = sys.stdin.readline()
+    if not line:
+        raise RuntimeError("get_path: DOOR did not reply")
+    path = line.rstrip("\r\n")
+    if not path:
+        raise RuntimeError("get_path: select a project, cell, or view")
+    return path
+
+
 g["load"] = load
 g["define"] = define
 g["undefine"] = undefine
+g["get_path"] = get_path
 
 sys.stdout.flush()
 sys.stderr.flush()

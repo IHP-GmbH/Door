@@ -28,6 +28,13 @@ bool isPathCoveredByWildcardDefine(const QString &projectDir,
  */
 QString commonLibraryRootFromViewPaths(const QStringList &absoluteViewPaths);
 
+/*!
+ * \brief Shared parent folder for flat view files such as `bench-t623/wafer.layout.room`.
+ *
+ * Returns empty when any path uses the Cadence `<cell>/<cell>.<view>` layout.
+ */
+QString commonFlatWildcardRootFromViewPaths(const QStringList &absoluteViewPaths);
+
 } // namespace libdefine
 
 #endif // LIBDEFINE_UTILS_H

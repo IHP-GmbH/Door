@@ -304,7 +304,7 @@ void MainWindow::loadProjectFile(const QString &fileName)
             const QStringList expanded =
                 libdefine::expandWildcardDefinePath(projectDir.absolutePath(), storedPath);
             if(expanded.isEmpty()) {
-                error(QString("Wildcard define matched no ROOM files for '%1': %2")
+                error(QString("Wildcard define matched no view files for '%1': %2")
                           .arg(libName, storedPath));
             }
 
@@ -598,6 +598,9 @@ QStringList MainWindow::discoverCellNamesFromDisk(const QString &libraryName) co
     if(!supported.contains(QStringLiteral("emsetup"))) {
         supported << QStringLiteral("emsetup");
     }
+    if(!supported.contains(QStringLiteral("emmodel"))) {
+        supported << QStringLiteral("emmodel");
+    }
     auto isSupportedView = [&](const QString &viewName) {
         return supported.contains(viewName.trimmed().toLower());
     };
@@ -637,6 +640,25 @@ QStringList MainWindow::discoverCellNamesFromDisk(const QString &libraryName) co
         }
     }
 
+    // Flat library folders keep view files directly under the library root:
+    // bench-t623/wafer.layout.room, wafer.gds, wafer.emsetup.
+    const QFileInfoList rootEntries =
+        libDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    for(const QFileInfo &entry : rootEntries) {
+        if(entry.fileName().startsWith(QLatin1Char('.'))) {
+            continue;
+        }
+        QString groupName;
+        QString viewName;
+        if(!resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)) {
+            continue;
+        }
+        if(groupName.isEmpty() || !isSupportedView(viewName)) {
+            continue;
+        }
+        cells.append(groupName);
+    }
+
     cells.sort();
     cells.removeDuplicates();
     return cells;
@@ -651,11 +673,6 @@ QStringList MainWindow::discoverViewNamesFromDisk(const QString &libraryName,
         return views;
     }
 
-    const QDir cellDir(QDir(libRoot).filePath(cellName));
-    if(!cellDir.exists()) {
-        return views;
-    }
-
     QStringList supported = collectSupportedViewSuffixes();
     for(QString &v : supported) {
         v = v.trimmed().toLower();
@@ -664,51 +681,74 @@ QStringList MainWindow::discoverViewNamesFromDisk(const QString &libraryName,
     if(!supported.contains(QStringLiteral("emsetup"))) {
         supported << QStringLiteral("emsetup");
     }
+    if(!supported.contains(QStringLiteral("emmodel"))) {
+        supported << QStringLiteral("emmodel");
+    }
     auto isSupportedView = [&](const QString &viewName) {
         return supported.contains(viewName.trimmed().toLower());
     };
 
-    const QFileInfoList entries =
-        cellDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-    for(const QFileInfo &entry : entries) {
-        if(entry.isDir()) {
+    auto collectFromDir = [&](const QDir &scanDir) {
+        if(!scanDir.exists()) {
+            return;
+        }
+        const QFileInfoList entries =
+            scanDir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+        for(const QFileInfo &entry : entries) {
+            if(entry.isDir()) {
+                QString groupName;
+                QString viewName;
+                if(resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)
+                   && groupName == cellName
+                   && isEmSetupViewName(viewName)
+                   && isSupportedView(viewName)
+                   && !views.contains(viewName)) {
+                    views << viewName;
+                }
+                continue;
+            }
+
             QString groupName;
             QString viewName;
-            if(resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)
-               && groupName == cellName
-               && isEmSetupViewName(viewName)
-               && isSupportedView(viewName)
-               && !views.contains(viewName)) {
+            if(!resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)) {
+                continue;
+            }
+            if(groupName != cellName || viewName.isEmpty() || !isSupportedView(viewName)) {
+                continue;
+            }
+            if(!views.contains(viewName)) {
                 views << viewName;
             }
-            continue;
         }
 
-        QString groupName;
-        QString viewName;
-        if(!resolveCellViewFromPath(entry.absoluteFilePath(), &groupName, &viewName)) {
-            continue;
+        // Explicit <cell>.<suffix> for Tool Manager views (covers odd casings / missed scans).
+        for(const QString &suffix : supported) {
+            if(suffix == QLatin1String("emsetup")) {
+                const QString emPath = emSetupDirPath(scanDir.absolutePath(), cellName);
+                if(QDir(emPath).exists() && !views.contains(suffix)) {
+                    views << suffix;
+                }
+                continue;
+            }
+            if(suffix == QLatin1String("layout") || suffix == QLatin1String("schematic")
+               || suffix == QLatin1String("symbol") || suffix == QLatin1String("emmodel")) {
+                const QString roomPath = roomViewFilePath(scanDir.absolutePath(), cellName, suffix);
+                if(QFileInfo::exists(roomPath) && !views.contains(suffix)) {
+                    views << suffix;
+                }
+                continue;
+            }
+            const QString candidate = scanDir.filePath(cellName + QLatin1Char('.') + suffix);
+            if(QFileInfo::exists(candidate) && !views.contains(suffix)) {
+                views << suffix;
+            }
         }
-        if(groupName != cellName || viewName.isEmpty() || !isSupportedView(viewName)) {
-            continue;
-        }
-        if(!views.contains(viewName)) {
-            views << viewName;
-        }
-    }
+    };
 
-    // Explicit <cell>.<suffix> for Tool Manager views (covers odd casings / missed scans).
-    for(const QString &suffix : supported) {
-        if(suffix == QLatin1String("emsetup") || suffix == QLatin1String("layout")
-           || suffix == QLatin1String("schematic") || suffix == QLatin1String("symbol")
-           || suffix == QLatin1String("emmodel")) {
-            continue;
-        }
-        const QString candidate = cellDir.filePath(cellName + QLatin1Char('.') + suffix);
-        if(QFileInfo::exists(candidate) && !views.contains(suffix)) {
-            views << suffix;
-        }
-    }
+    const QDir cellDir(QDir(libRoot).filePath(cellName));
+    collectFromDir(cellDir);
+    // Flat folders keep wafer.layout.room next to the library root, not under wafer/.
+    collectFromDir(QDir(libRoot));
 
     views.sort();
     return views;
@@ -815,6 +855,21 @@ QList<QPair<QString, QString>> MainWindow::getCurrentProjectEntries() const
 
         if(root.isEmpty() && !views.isEmpty()) {
             root = QDir::toNativeSeparators(libdefine::commonLibraryRootFromViewPaths(views));
+        }
+
+        if(root.isEmpty() && !views.isEmpty()) {
+            const QString flatRoot = libdefine::commonFlatWildcardRootFromViewPaths(views);
+            if(!flatRoot.isEmpty() && QFileInfo(flatRoot).isDir()) {
+                QString pattern = flatRoot + QStringLiteral("/*");
+                if(!m_currentProjFile.isEmpty()) {
+                    const QDir projectDir = QFileInfo(m_currentProjFile).absoluteDir();
+                    pattern = QDir::fromNativeSeparators(projectDir.relativeFilePath(flatRoot))
+                        + QStringLiteral("/*");
+                }
+                entries.append(qMakePair(libName, QDir::toNativeSeparators(pattern)));
+                emittedLibs.insert(libName);
+                continue;
+            }
         }
 
         if(!root.isEmpty() && (QFileInfo(root).isDir() || !QFileInfo(root).exists())) {
@@ -1449,6 +1504,8 @@ void MainWindow::launchSchematicTool(const QString &tool, const QString &viewPat
         env.insert(QStringLiteral("PDK_ROOT"), QDir::toNativeSeparators(resolvePdkRoot()));
         env.insert(QStringLiteral("PDK"), QFileInfo(pdkPath).fileName());
     }
+    env.insert(QStringLiteral("DOOR_PDK_LOCKED"), pdkLockEnvValue());
+
     QProcess proc;
     proc.setProcessEnvironment(env);
 
@@ -1498,7 +1555,7 @@ void MainWindow::launchSchematicTool(const QString &tool, const QString &viewPat
                            "ROOM_PRIMITIVE_LIBS_FILE/p:ROOM_PRIMITIVE_LIBS/p:ROOM_PRIMITIVE_LIB/p:"
                            "LIBMAN_TECH_LIBRARY/u:XSCHEM_PRIMITIVE_CACHE/p:COMMONDB_ROOT/p:ROOM_ROOT/p:"
                            "XSCHEM_OPEN_CORE/p:XSCHEM_OPEN_ROOM/p:XSCHEM_OPEN_FILE/p:"
-                           "PDK_ROOT/pu:PDK/u:XSCHEM_NETLIST_DIR/u"));
+                           "PDK_ROOT/pu:PDK/u:DOOR_PDK_LOCKED/u:XSCHEM_NETLIST_DIR/u"));
             proc.setProcessEnvironment(env);
             const QString wslWorkDir = toWslPath(workDir);
             const QString wslView = toWslPath(absViewPath);

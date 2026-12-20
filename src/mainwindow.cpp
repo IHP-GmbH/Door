@@ -1378,6 +1378,12 @@ void MainWindow::setRecentProject(const QString &fileName)
 
     const QString absFileName = QFileInfo(fileName).absoluteFilePath();
 
+#ifdef LIBMAN_TESTING
+    // QtTest loads throwaway projects; do not push them into the developer's Recent list.
+    Q_UNUSED(absFileName)
+    return;
+#endif
+
     QSettings settings(getSettingsHeaderName());
     settings.beginGroup("RecentProjects");
 
@@ -1490,13 +1496,22 @@ QString MainWindow::getLibraryPath(const QString &libName) const
         }
 
         QFileInfo fi(filePath);
-        if(!fi.exists() || !fi.isFile()) {
+        if(!fi.exists() || (!fi.isFile() && !fi.isDir())) {
             continue;
         }
 
-        QDir viewDir = fi.dir();
-        if(!viewDir.cdUp()) {
-            continue;
+        QString groupName;
+        QString viewName;
+        resolveCellViewFromPath(fi.absoluteFilePath(), &groupName, &viewName);
+
+        QDir viewDir = fi.isDir() ? fi.absoluteDir() : fi.dir();
+        // Cadence: <lib>/<cell>/<cell>.<view> → library root is parent of the cell folder.
+        // Flat: bench-t623/wafer.layout.room → library root is the folder that holds the files.
+        if(!groupName.isEmpty()
+           && viewDir.dirName().compare(groupName, Qt::CaseInsensitive) == 0) {
+            if(!viewDir.cdUp()) {
+                continue;
+            }
         }
 
         return QDir::toNativeSeparators(viewDir.absolutePath());
@@ -1812,9 +1827,14 @@ QStringList MainWindow::layoutViewsForTool(const QString &toolName) const
     if(trimmedTool == QStringLiteral("Layout") && !views.contains(QStringLiteral("layout"))) {
         views << QStringLiteral("layout");
     }
-    // EM tab drives emsetup even when View name(s) was left blank in Tool Manager.
-    if(trimmedTool == QStringLiteral("EM") && views.isEmpty()) {
-        views << QStringLiteral("emsetup");
+    // EM views are part of the Door cell model, even if Tool Manager omitted them.
+    if(trimmedTool == QStringLiteral("EM")) {
+        if(!views.contains(QStringLiteral("emsetup"))) {
+            views << QStringLiteral("emsetup");
+        }
+        if(!views.contains(QStringLiteral("emmodel"))) {
+            views << QStringLiteral("emmodel");
+        }
     }
     // Native Xschem library views are registered as sch/sym (not schematic/symbol).
     if(trimmedTool == QStringLiteral("Schematic")) {
@@ -2056,15 +2076,21 @@ QString MainWindow::getViewPath(const QString &libName,
         return QString();
     }
     const QDir cellDir(QDir(libRoot).filePath(groupName));
-    if(!cellDir.exists()) {
+    const QDir flatDir(libRoot);
+    const QDir scanDir = cellDir.exists() ? cellDir : flatDir;
+    if(!scanDir.exists()) {
         return QString();
     }
 
     const QString view = viewName.trimmed().toLower();
     if(isEmSetupViewName(view)) {
-        const QString emPath = emSetupDirPath(cellDir.absolutePath(), groupName);
+        const QString emPath = emSetupDirPath(scanDir.absolutePath(), groupName);
         if(QDir(emPath).exists()) {
             return QDir::toNativeSeparators(emPath);
+        }
+        const QString flatEmPath = emSetupDirPath(flatDir.absolutePath(), groupName);
+        if(QDir(flatEmPath).exists()) {
+            return QDir::toNativeSeparators(flatEmPath);
         }
         return QString();
     }
@@ -2091,16 +2117,24 @@ QString MainWindow::getViewPath(const QString &libName,
         appendAlt(QStringLiteral("qsch"));
     }
     for(const QString &suffix : nativeSuffixes) {
-        const QString candidate = cellDir.filePath(groupName + QLatin1Char('.') + suffix);
+        const QString candidate = scanDir.filePath(groupName + QLatin1Char('.') + suffix);
         if(QFileInfo::exists(candidate)) {
             return QDir::toNativeSeparators(candidate);
+        }
+        const QString flatCandidate = flatDir.filePath(groupName + QLatin1Char('.') + suffix);
+        if(QFileInfo::exists(flatCandidate)) {
+            return QDir::toNativeSeparators(flatCandidate);
         }
     }
 
     if(isRoomViewName(view)) {
-        const QString roomPath = roomViewFilePath(cellDir.absolutePath(), groupName, view);
+        const QString roomPath = roomViewFilePath(scanDir.absolutePath(), groupName, view);
         if(QFileInfo::exists(roomPath)) {
             return QDir::toNativeSeparators(roomPath);
+        }
+        const QString flatRoomPath = roomViewFilePath(flatDir.absolutePath(), groupName, view);
+        if(QFileInfo::exists(flatRoomPath)) {
+            return QDir::toNativeSeparators(flatRoomPath);
         }
         return QString();
     }
@@ -2463,6 +2497,77 @@ QString MainWindow::getCurrentLibraryPath() const
     return getLibraryPath(libItem->text(0));
 }
 
+QString MainWindow::selectedCommandLinePath() const
+{
+    QString libName = getCurrentLibraryName();
+    if(libName.isEmpty() && m_ui && m_ui->treeLibs) {
+        QTreeWidgetItem *item = m_ui->treeLibs->currentItem();
+        if(item && item->isSelected() && item->childCount() == 0) {
+            libName = item->text(0).trimmed();
+        }
+    }
+    // Clicking Command Line can drop the tree highlight; the browser still shows the library.
+    if(libName.isEmpty() && m_ui && m_ui->txtLibSearch) {
+        const QString shown = m_ui->txtLibSearch->text().trimmed();
+        if(!shown.isEmpty() && !getLibraryPath(shown).isEmpty()) {
+            libName = shown;
+        }
+    }
+
+    QString cellName = getCurrentGroupName();
+    if(cellName.isEmpty() && m_ui && m_ui->listGroups) {
+        QListWidgetItem *item = m_ui->listGroups->currentItem();
+        if(item && item->isSelected()) {
+            cellName = item->text().trimmed();
+        }
+    }
+
+    QString viewName = getCurrentViewName();
+    if(viewName.isEmpty() && m_ui && m_ui->listViews) {
+        QTreeWidgetItem *item = m_ui->listViews->currentItem();
+        if(item && item->isSelected()) {
+            viewName = item->text(0).trimmed();
+        }
+    }
+
+    if(!libName.isEmpty() && !cellName.isEmpty() && !viewName.isEmpty()) {
+        const QString viewPath = getViewPath(libName, cellName, viewName);
+        if(!viewPath.isEmpty()) {
+            return QDir::fromNativeSeparators(viewPath);
+        }
+    }
+
+    if(!libName.isEmpty() && !cellName.isEmpty()) {
+        // Cell Info prints view Read Path lines; prefer a file room.open can take.
+        const QString viewPath = resolvePreferredViewPath(libName, cellName);
+        if(!viewPath.isEmpty()) {
+            return QDir::fromNativeSeparators(viewPath);
+        }
+        const QString cellDir = resolveCellDirectory(libName, cellName);
+        if(!cellDir.isEmpty()) {
+            return QDir::fromNativeSeparators(cellDir);
+        }
+    }
+
+    const QList<QTreeWidgetItem *> libItems = m_ui->treeLibs->selectedItems();
+    if(!libItems.isEmpty() && libItems.first()
+       && libItems.first()->data(0, RoleType).toInt() == ItemPdkRoot) {
+        const QString pdkPath = libItems.first()->data(0, RolePdkPath).toString();
+        if(!pdkPath.isEmpty()) {
+            return QDir::fromNativeSeparators(pdkPath);
+        }
+    }
+
+    if(!libName.isEmpty()) {
+        const QString libPath = getLibraryPath(libName);
+        if(!libPath.isEmpty()) {
+            return QDir::fromNativeSeparators(libPath);
+        }
+    }
+
+    return QString();
+}
+
 /*!*******************************************************************************************************************
  * \brief Returns absolute documentation file path based on the given library path and document name.
  * \param docName      Name of the document.
@@ -2529,10 +2634,15 @@ QStringList MainWindow::getCurrentGroups(const QString &libName) const
         }
     }
 
-    // Directory libraries (Add Existing Library / define(dir)) and wildcard libs
-    // both discover cells from disk; property keys alone are empty for dir roots.
+    // Directory and wildcard libraries discover cells from disk.
+    // A concrete file define such as wafer.layout.room must not list every cell
+    // that happens to sit in the same folder.
+    const bool diskLibrary = hasWildcardDefineForLibrary(libName)
+        || (m_properties
+            && m_properties->exists(getLibraryKeyPrefix() + libName)
+            && QFileInfo(m_properties->get<QString>(getLibraryKeyPrefix() + libName).trimmed()).isDir());
     const QString libRoot = getLibraryPath(libName);
-    if(!libRoot.isEmpty() && QFileInfo(libRoot).isDir()) {
+    if(diskLibrary && !libRoot.isEmpty() && QFileInfo(libRoot).isDir()) {
         for(const QString &groupName : discoverCellNamesFromDisk(libName)) {
             if(!groups.contains(groupName)) {
                 groups << groupName;
@@ -2580,9 +2690,15 @@ QStringList MainWindow::getCurrentViews(const QString &libName, const QString &g
         }
     }
 
-    for(const QString &viewName : discoverViewNamesFromDisk(libName, groupName)) {
-        if(!views.contains(viewName)) {
-            views << viewName;
+    const bool diskLibrary = hasWildcardDefineForLibrary(libName)
+        || (m_properties
+            && m_properties->exists(getLibraryKeyPrefix() + libName)
+            && QFileInfo(m_properties->get<QString>(getLibraryKeyPrefix() + libName).trimmed()).isDir());
+    if(diskLibrary) {
+        for(const QString &viewName : discoverViewNamesFromDisk(libName, groupName)) {
+            if(!views.contains(viewName)) {
+                views << viewName;
+            }
         }
     }
 
@@ -4094,6 +4210,93 @@ QSet<QString> MainWindow::pdkMemberLibraryNames() const
         }
     }
     return names;
+}
+
+QString MainWindow::pdkNameForLibrary(const QString &libName) const
+{
+    const QString lib = libName.trimmed();
+    if (lib.isEmpty()) {
+        return QString();
+    }
+    for (const DoorPdkInfo &pdk : m_loadedPdks) {
+        if (pdk.name == lib) {
+            return pdk.name;
+        }
+        for (const DoorPdkLibrary &member : pdk.libraries) {
+            if (member.name == lib) {
+                return pdk.name;
+            }
+        }
+    }
+    return QString();
+}
+
+bool MainWindow::isPdkLibraryLocked(const QString &libName) const
+{
+    const QString pdkName = pdkNameForLibrary(libName);
+    if (pdkName.isEmpty()) {
+        return false;
+    }
+    return doorPdkIsLocked(m_currentProjFile, pdkName);
+}
+
+bool MainWindow::refuseIfPdkLibraryLocked(const QString &libName)
+{
+    if (!isPdkLibraryLocked(libName)) {
+        return false;
+    }
+    const QString pdkName = pdkNameForLibrary(libName);
+    error(tr("PDK '%1' is locked.\n"
+             "Overwriting PDK symbols is at your own responsibility.\n"
+             "Unlock the PDK from the PDK menu in the project tree to allow writes.")
+              .arg(pdkName.isEmpty() ? libName : pdkName),
+          false);
+    return true;
+}
+
+QString MainWindow::pdkLockEnvValue() const
+{
+    if (m_loadedPdks.isEmpty()) {
+        return QStringLiteral("1");
+    }
+    const DoorPdkInfo *pdk = activePdk();
+    if (!pdk) {
+        return QStringLiteral("1");
+    }
+    return doorPdkIsLocked(m_currentProjFile, pdk->name) ? QStringLiteral("1")
+                                                         : QStringLiteral("0");
+}
+
+void MainWindow::togglePdkLock(const QString &pdkName)
+{
+    if (pdkName.trimmed().isEmpty() || m_currentProjFile.isEmpty()) {
+        error(tr("Open a project before changing the PDK lock."), false);
+        return;
+    }
+
+    const bool locked = doorPdkIsLocked(m_currentProjFile, pdkName);
+    QString err;
+    if (locked) {
+        if (!askUserForAction(tr("Unlock PDK '%1'?\n\n"
+                                 "Overwriting PDK symbols is at your own responsibility.")
+                                  .arg(pdkName))) {
+            return;
+        }
+        if (!doorPdkUnlock(m_currentProjFile, pdkName, &err)) {
+            error(err, false);
+            return;
+        }
+        info(tr("PDK '%1' unlocked. Overwriting PDK symbols is at your own responsibility.")
+                 .arg(pdkName),
+             false);
+        return;
+    }
+
+    if (!doorPdkLock(m_currentProjFile, pdkName, &err)) {
+        error(err, false);
+        return;
+    }
+    info(tr("PDK '%1' locked.").arg(pdkName), false);
 }
 
 const DoorPdkInfo *MainWindow::activePdk() const
@@ -5669,12 +5872,10 @@ void MainWindow::setupPythonConsole()
             return;
         }
         if (typed.isLetterOrNumber() || typed == QLatin1Char('_')) {
-            // Only while completing a member/name — never dump the full API mid-statement.
+            // Top-level names (get_path, define, …) complete while typing, same as members after '.'.
             int prefixStart = -1;
             const QString prefix = pythonCompletionPrefix(&prefixStart);
-            const bool afterDot =
-                prefixStart > 0 && text.at(prefixStart - 1) == QLatin1Char('.');
-            if (afterDot || (!prefix.isEmpty() && pythonCompleterVisible())) {
+            if (!prefix.isEmpty()) {
                 triggerPythonCompletion();
             }
             return;
@@ -5824,7 +6025,7 @@ void MainWindow::refreshPythonCompleter()
 {
     QStringList words = {
         QStringLiteral("room"), QStringLiteral("load"), QStringLiteral("define"),
-        QStringLiteral("undefine"), QStringLiteral("import"), QStringLiteral("from"),
+        QStringLiteral("undefine"), QStringLiteral("get_path"), QStringLiteral("import"), QStringLiteral("from"),
         QStringLiteral("print"), QStringLiteral("True"), QStringLiteral("False"),
         QStringLiteral("None"), QStringLiteral("with"), QStringLiteral("as"),
         QStringLiteral("for"), QStringLiteral("in"), QStringLiteral("if"),
@@ -5970,9 +6171,14 @@ QStringList MainWindow::pythonCompletionSource(bool afterDot, const QString &rec
     if (!afterDot) {
         QStringList top = {
             QStringLiteral("room"), QStringLiteral("load"), QStringLiteral("define"),
-            QStringLiteral("undefine"), QStringLiteral("print"), QStringLiteral("True"),
-            QStringLiteral("False"), QStringLiteral("None"), QStringLiteral("import"),
-            QStringLiteral("from"),
+            QStringLiteral("undefine"), QStringLiteral("get_path"), QStringLiteral("print"),
+            QStringLiteral("True"), QStringLiteral("False"), QStringLiteral("None"),
+            QStringLiteral("import"), QStringLiteral("from"), QStringLiteral("with"),
+            QStringLiteral("as"), QStringLiteral("for"), QStringLiteral("in"),
+            QStringLiteral("if"), QStringLiteral("else"), QStringLiteral("elif"),
+            QStringLiteral("return"), QStringLiteral("def"), QStringLiteral("class"),
+            QStringLiteral("try"), QStringLiteral("except"), QStringLiteral("pass"),
+            QStringLiteral("lambda"),
         };
         for (auto it = m_pythonVarTypes.constBegin(); it != m_pythonVarTypes.constEnd(); ++it) {
             if (!top.contains(it.key())) {
@@ -6088,15 +6294,9 @@ void MainWindow::triggerPythonCompletion(bool requestLive)
     }
 
     const QString receiver = afterDot ? pythonDotReceiver(prefixStart) : QString();
+    // Top-level completion is the Command Line namespace only. Docs symbols such as
+    // Database, dbu, and DRAWING belong after room. / db. / content., not on a bare name.
     QStringList source = pythonCompletionSource(afterDot, receiver);
-    // Typed prefix: also pull matching symbols from the docs index.
-    if (!prefix.isEmpty()) {
-        for (const QString &w : m_pythonCompleterWords) {
-            if (w.startsWith(prefix, Qt::CaseInsensitive) && !source.contains(w, Qt::CaseInsensitive)) {
-                source << w;
-            }
-        }
-    }
 
     QStringList filtered;
     filtered.reserve(source.size());
@@ -6292,6 +6492,12 @@ void MainWindow::onPythonCommandFinished(bool)
 void MainWindow::onPythonLibmanCommand(const QJsonObject &cmd)
 {
     const QString op = cmd.value(QStringLiteral("cmd")).toString().trimmed().toLower();
+    if (op == QLatin1String("get_path")) {
+        if (m_pythonConsole) {
+            m_pythonConsole->replyLine(selectedCommandLinePath());
+        }
+        return;
+    }
     if (op == QLatin1String("completions")) {
         const QString receiver = cmd.value(QStringLiteral("receiver")).toString();
         const QString typeName = cmd.value(QStringLiteral("type")).toString();
@@ -6694,12 +6900,19 @@ void MainWindow::refreshSnapshot()
                 });
         // Empty symbol resolver: layout draw path never needs MainWindow/UI.
         watcher->setFuture(QtConcurrent::run([path, cellName, groupHint]() {
+            SnapshotScene cached;
+            if (loadCachedLayoutSnapshot(path, cellName, groupHint, &cached)) {
+                return cached;
+            }
             QString focus = cellName;
-            if (focus.isEmpty() && isForeignLayoutSnapshotPath(path)) {
-                SnapshotScene skipped;
-                skipped.message = foreignLayoutSnapshotSkipReason(path);
-                if (!skipped.message.isEmpty()) {
-                    return skipped;
+            const bool foreign = isForeignLayoutSnapshotPath(path);
+            if (focus.isEmpty() && (foreign || isRoomLayoutSnapshotPath(path))) {
+                if (foreign) {
+                    SnapshotScene skipped;
+                    skipped.message = foreignLayoutSnapshotSkipReason(path);
+                    if (!skipped.message.isEmpty()) {
+                        return skipped;
+                    }
                 }
                 LayoutHierarchySnapshot hierarchy;
                 if (loadLayoutHierarchySnapshot(path, hierarchy)) {
@@ -6707,7 +6920,9 @@ void MainWindow::refreshSnapshot()
                                                    layoutSnapshotPathStem(path));
                 }
             }
-            return loadCoreSnapshot(path, QStringLiteral("layout"), {}, focus);
+            SnapshotScene scene = loadCoreSnapshot(path, QStringLiteral("layout"), {}, focus);
+            saveCachedLayoutSnapshot(path, cellName, groupHint, scene);
+            return scene;
         }));
     };
 
@@ -6764,19 +6979,15 @@ void MainWindow::refreshSnapshot()
             }
         }
         const QString groupName = getCurrentGroupName();
-        if (isForeignLayout) {
-            // Never scan a GDS/OASIS hierarchy on the UI thread; use the tree cache or the worker.
-            const QString cachedTop = selectingCell
-                ? QString()
-                : preferredKLayoutCellForRoot(viewPath, groupName, false);
-            startAsyncLayoutSnapshot(viewPath, selectingCell ? treeCell : cachedTop, groupName);
-            return;
-        }
-        const QString resolvedTop =
-            selectingCell ? QString() : preferredKLayoutCellForRoot(viewPath, groupName);
+        // Hierarchy sniff inflates a large ROOMZ file. Keep that off the UI thread:
+        // use the tree cache when it is already loaded, otherwise resolve in the worker.
+        const QString cachedTop = selectingCell
+            ? QString()
+            : preferredKLayoutCellForRoot(viewPath, groupName, false);
         startAsyncLayoutSnapshot(
             viewPath,
-            layoutSnapshotFocusCell(selectingCell, treeCell, resolvedTop, groupName));
+            selectingCell ? treeCell : cachedTop,
+            groupName);
         return;
     }
 
@@ -7151,10 +7362,12 @@ void MainWindow::on_actionClear_Recent_File_Stack_triggered()
         m_recentProjects[i]->setVisible(false);
     }
 
+#ifndef LIBMAN_TESTING
     QSettings settings(getSettingsHeaderName());
     settings.beginGroup("RecentProjects");
     settings.setValue("RecentProjList", QStringList());
     settings.endGroup();
+#endif
 }
 
 /*!*******************************************************************************************************************
@@ -7897,6 +8110,14 @@ QMap<QString, QStringList> MainWindow::getSupportedViewsByTool() const
                 views << QStringLiteral("sym");
             }
         }
+        if(toolName == QStringLiteral("EM")) {
+            if(!views.contains(QStringLiteral("emsetup"))) {
+                views << QStringLiteral("emsetup");
+            }
+            if(!views.contains(QStringLiteral("emmodel"))) {
+                views << QStringLiteral("emmodel");
+            }
+        }
 
         if(views.isEmpty()) {
             continue;
@@ -7945,6 +8166,14 @@ QStringList MainWindow::collectSupportedViewSuffixes() const
         if(!allViews.contains(QStringLiteral("symbol"))) {
             allViews << QStringLiteral("symbol");
         }
+    }
+
+    // emsetup / emmodel stay visible even when Tool Manager has no EM tab.
+    if(!allViews.contains(QStringLiteral("emsetup"))) {
+        allViews << QStringLiteral("emsetup");
+    }
+    if(!allViews.contains(QStringLiteral("emmodel"))) {
+        allViews << QStringLiteral("emmodel");
     }
 
     allViews.sort();
@@ -8046,6 +8275,9 @@ bool MainWindow::registerCellViewAtPath(const QString &libName,
 bool MainWindow::importCellViewFile(const QString &libName, const QString &srcFilePath)
 {
     if(libName.isEmpty() || srcFilePath.isEmpty()) {
+        return false;
+    }
+    if(refuseIfPdkLibraryLocked(libName)) {
         return false;
     }
 
@@ -8214,6 +8446,9 @@ bool MainWindow::directoryContainsConfiguredViews(const QString &dirPath,
     supported.removeAll(QString());
     if(!supported.contains(QStringLiteral("emsetup"))) {
         supported << QStringLiteral("emsetup");
+    }
+    if(!supported.contains(QStringLiteral("emmodel"))) {
+        supported << QStringLiteral("emmodel");
     }
 
     auto isSupportedView = [&](const QString &viewName) {

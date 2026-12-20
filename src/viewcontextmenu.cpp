@@ -189,6 +189,9 @@ void MainWindow::showViewMenu(const QPoint &pos)
         if(libName.isEmpty() || groupName.isEmpty()) {
             return;
         }
+        if(refuseIfPdkLibraryLocked(libName)) {
+            return;
+        }
         const QStringList views = getCurrentViews(libName, groupName);
         if(views.contains(QStringLiteral("cdl"))) {
             return;
@@ -549,6 +552,9 @@ void MainWindow::addNewSpiceView()
     if(libName.isEmpty()) {
         return;
     }
+    if(refuseIfPdkLibraryLocked(libName)) {
+        return;
+    }
 
     const QString libRoot = getLibraryPath(libName);
     if(libRoot.isEmpty() || !QFileInfo(libRoot).exists()) {
@@ -715,6 +721,9 @@ void MainWindow::addNewGdsView()
     if(libName.isEmpty()) {
         return;
     }
+    if(refuseIfPdkLibraryLocked(libName)) {
+        return;
+    }
 
     const QString libRoot = getLibraryPath(libName);
     if(libRoot.isEmpty() || !QFileInfo(libRoot).exists()) {
@@ -765,6 +774,9 @@ void MainWindow::addNewGdsView()
 void MainWindow::addNewOasView()
 {
     const QString libName = getCurrentLibraryName();
+    if(refuseIfPdkLibraryLocked(libName)) {
+        return;
+    }
     if(libName.isEmpty()) {
         return;
     }
@@ -824,6 +836,9 @@ void MainWindow::addNewOasView()
 void MainWindow::addNewLStreamView()
 {
     const QString libName = getCurrentLibraryName();
+    if(refuseIfPdkLibraryLocked(libName)) {
+        return;
+    }
     if(libName.isEmpty()) {
         return;
     }
@@ -886,6 +901,9 @@ void MainWindow::createCoreView(const QString &viewName)
 
     const QString libName = getCurrentLibraryName();
     if (libName.isEmpty()) {
+        return;
+    }
+    if (refuseIfPdkLibraryLocked(libName)) {
         return;
     }
 
@@ -969,6 +987,9 @@ void MainWindow::addNewEmSetupView()
 {
     const QString libName = getCurrentLibraryName();
     if (libName.isEmpty()) {
+        return;
+    }
+    if (refuseIfPdkLibraryLocked(libName)) {
         return;
     }
 
@@ -2186,6 +2207,9 @@ void MainWindow::addNewSchematicView()
     if(libName.isEmpty()) {
         return;
     }
+    if(refuseIfPdkLibraryLocked(libName)) {
+        return;
+    }
 
     const QString libRoot = getLibraryPath(libName);
     if(libRoot.isEmpty() || !QFileInfo(libRoot).exists()) {
@@ -2265,6 +2289,9 @@ void MainWindow::removeSelectedView()
 {
     const QString libName = getCurrentLibraryName();
     if(libName.isEmpty()) {
+        return;
+    }
+    if(refuseIfPdkLibraryLocked(libName)) {
         return;
     }
 
@@ -2552,6 +2579,9 @@ void MainWindow::convertSelectedViewToJson()
     if(libName.isEmpty() || groupName.isEmpty() || viewName.isEmpty()) {
         return;
     }
+    if(refuseIfPdkLibraryLocked(libName)) {
+        return;
+    }
     if(!isSchematicLikeView(viewName)) {
         error(tr("Convert to JSON is only for schematic/symbol views."), false);
         return;
@@ -2566,6 +2596,9 @@ void MainWindow::convertSelectedViewToRoom()
     const QString groupName = getCurrentGroupName();
     const QString viewName = getCurrentViewName();
     if(libName.isEmpty() || groupName.isEmpty() || viewName.isEmpty()) {
+        return;
+    }
+    if(refuseIfPdkLibraryLocked(libName)) {
         return;
     }
     if(!isSchematicLikeView(viewName)) {
@@ -2583,6 +2616,9 @@ void MainWindow::convertSelectedViewsToRoom(int forcedSchematicFormat)
     const QString cellName = getCurrentGroupName();
     if(libName.isEmpty() || cellName.isEmpty()) {
         error(tr("No library/cell selected."), false);
+        return;
+    }
+    if(refuseIfPdkLibraryLocked(libName)) {
         return;
     }
 

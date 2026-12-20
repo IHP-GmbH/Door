@@ -762,3 +762,97 @@ void ProjectFileHelpersTest::saveKeepsRelativeParentLibraryPaths()
              qPrintable(text));
     QVERIFY2(!text.contains(QDir::fromNativeSeparators(QFileInfo(lib).absoluteFilePath())), qPrintable(text));
 }
+
+void ProjectFileHelpersTest::flatWildcardLoadsWaferViewsAndEmViews()
+{
+    QTemporaryDir projTd;
+    QVERIFY(projTd.isValid());
+    const QString bench = projTd.path() + QStringLiteral("/bench-t623");
+    QVERIFY(QDir().mkpath(bench + QStringLiteral("/wafer.emsetup")));
+    {
+        QFile f(bench + QStringLiteral("/wafer.layout.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+    {
+        QFile f(bench + QStringLiteral("/wafer.gds"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("gds");
+    }
+    {
+        QFile f(bench + QStringLiteral("/wafer.oas"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("oas");
+    }
+    {
+        QFile f(bench + QStringLiteral("/wafer.emmodel.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("em");
+    }
+
+    const QString projFile = projTd.path() + QStringLiteral("/t.projects");
+    {
+        QFile f(projFile);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        QTextStream out(&f);
+        out << "define(\"wafer\", \"bench-t623/*\");\n";
+    }
+
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+    MainWindowTestHooks::loadProjectFile(&w, projFile);
+
+    const QStringList groups = MainWindowTestHooks::getCurrentGroups(&w, QStringLiteral("wafer"));
+    QVERIFY2(groups.contains(QStringLiteral("wafer")), qPrintable(groups.join(QLatin1Char(','))));
+
+    const QStringList views =
+        MainWindowTestHooks::getCurrentViews(&w, QStringLiteral("wafer"), QStringLiteral("wafer"));
+    QVERIFY2(views.contains(QStringLiteral("layout")), qPrintable(views.join(QLatin1Char(','))));
+    QVERIFY2(views.contains(QStringLiteral("gds")), qPrintable(views.join(QLatin1Char(','))));
+    QVERIFY2(views.contains(QStringLiteral("oas")), qPrintable(views.join(QLatin1Char(','))));
+    QVERIFY2(views.contains(QStringLiteral("emmodel")), qPrintable(views.join(QLatin1Char(','))));
+    QVERIFY2(views.contains(QStringLiteral("emsetup")), qPrintable(views.join(QLatin1Char(','))));
+}
+
+void ProjectFileHelpersTest::saveCollapsesFlatFolderToWildcard()
+{
+    QTemporaryDir projTd;
+    QVERIFY(projTd.isValid());
+    const QString bench = projTd.path() + QStringLiteral("/bench-t623");
+    QVERIFY(QDir().mkpath(bench));
+    {
+        QFile f(bench + QStringLiteral("/wafer.layout.room"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("room");
+    }
+    {
+        QFile f(bench + QStringLiteral("/wafer.gds"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("gds");
+    }
+    {
+        QFile f(bench + QStringLiteral("/wafer.oas"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("oas");
+    }
+
+    const QString projFile = projTd.path() + QStringLiteral("/t.projects");
+    {
+        QFile f(projFile);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        QTextStream out(&f);
+        out << "define(\"wafer\", \"bench-t623/wafer.layout.room\");\n";
+        out << "define(\"wafer\", \"bench-t623/wafer.gds\");\n";
+        out << "define(\"wafer\", \"bench-t623/wafer.oas\");\n";
+    }
+
+    MainWindow w(QString(), QString(), nullptr);
+    w.setAttribute(Qt::WA_DontShowOnScreen, true);
+    MainWindowTestHooks::loadProjectFile(&w, projFile);
+
+    const QList<QPair<QString, QString>> entries = MainWindowTestHooks::getCurrentProjectEntries(&w);
+    QCOMPARE(entries.size(), 1);
+    QCOMPARE(entries.first().first, QStringLiteral("wafer"));
+    const QString savedPath = QDir::fromNativeSeparators(entries.first().second);
+    QVERIFY2(savedPath.endsWith(QStringLiteral("bench-t623/*")), qPrintable(savedPath));
+}

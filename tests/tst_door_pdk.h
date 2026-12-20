@@ -13,6 +13,7 @@ class DoorPdkTest : public QObject
 private slots:
     void loadWriteAndTemplate();
     void descriptorDialogSmoke();
+    void pdkLockMissingFileMeansLocked();
 };
 
 #endif // TST_DOOR_PDK_H

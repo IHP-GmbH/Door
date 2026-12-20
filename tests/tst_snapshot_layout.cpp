@@ -383,6 +383,57 @@ void SnapshotLayoutPolicyTest::loadCoreSnapshot_layoutTreeCellFramesOnlyThatCell
 #endif
 }
 
+void SnapshotLayoutPolicyTest::loadCoreSnapshot_symbolPolygonOutlineIsClosed()
+{
+#ifdef LIBMAN_NO_ROOM
+    QSKIP("needs ROOM build");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    room::Database db;
+    db.setFileView(room::ViewType::Symbol);
+    room::CellContent &symbol =
+        db.lib().getOrCreateCell("LOOK").getOrCreateContent(room::ViewType::Symbol);
+    room::Shape::PolygonData outline;
+    outline.layerId = 1;
+    outline.points = {{0, 0}, {100, 0}, {100, 40}, {0, 40}};
+    symbol.block().shapes().push_back(room::Shape(outline));
+
+    const QString path = dir.filePath(QStringLiteral("LOOK.symbol.room"));
+    db.saveToFile(path.toStdString(), room::ViewType::Symbol);
+
+    const SnapshotScene scene =
+        loadCoreSnapshot(path, QStringLiteral("symbol"), {}, QStringLiteral("LOOK"));
+    QVERIFY2(!scene.empty(), qPrintable(scene.message));
+    QCOMPARE(scene.strokes.size(), 1);
+    const QPolygonF &ring = scene.strokes.first().points;
+    QVERIFY2(ring.size() >= 5, qPrintable(QStringLiteral("points=%1").arg(ring.size())));
+    QCOMPARE(ring.first(), ring.last());
+#endif
+}
+
+void SnapshotLayoutPolicyTest::layoutSnapshotCache_reloadsSameStrokes()
+{
+#ifdef LIBMAN_NO_ROOM
+    QSKIP("needs ROOM build");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString path = writeArrayFixture(dir);
+
+    const SnapshotScene scene = loadCoreSnapshot(path, QStringLiteral("layout"), {}, QStringLiteral("TOP"));
+    QVERIFY2(!scene.empty(), qPrintable(scene.message));
+    saveCachedLayoutSnapshot(path, QStringLiteral("TOP"), QStringLiteral("TOP"), scene);
+
+    SnapshotScene cached;
+    QVERIFY(loadCachedLayoutSnapshot(path, QStringLiteral("TOP"), QStringLiteral("TOP"), &cached));
+    QCOMPARE(cached.strokes.size(), scene.strokes.size());
+    QCOMPARE(cached.bounds, scene.bounds);
+    QCOMPARE(cached.strokes.first().points, scene.strokes.first().points);
+#endif
+}
+
 void SnapshotLayoutPolicyTest::isForeignLayoutSnapshotPath_matchesGdsAndOasis()
 {
     QVERIFY(isForeignLayoutSnapshotPath(QStringLiteral("C:/lib/chip.gds")));

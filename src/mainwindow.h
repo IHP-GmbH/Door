@@ -9,6 +9,7 @@
 #include "src/klayoutCellResolver.h"
 #include "src/klayout_tools.h"
 #include "src/door_pdk.h"
+#include "src/door_pdk_lock.h"
 
 #include <QProcess>
 #include <QMainWindow>
@@ -381,6 +382,11 @@ private:
     void                                indexPdkLibraryContent(const QString &libName, const QString &libRoot);
     bool                                tryAddDirectoryAsPdk(const QString &dirPath);
     QSet<QString>                       pdkMemberLibraryNames() const;
+    QString                             pdkNameForLibrary(const QString &libName) const;
+    bool                                isPdkLibraryLocked(const QString &libName) const;
+    bool                                refuseIfPdkLibraryLocked(const QString &libName);
+    void                                togglePdkLock(const QString &pdkName);
+    QString                             pdkLockEnvValue() const;
     const DoorPdkInfo                  *activePdk() const;
     QString                             resolvePdkRoot() const;
     QString                             resolvePdkName() const;
@@ -625,6 +631,8 @@ private:
     QString                             getCurrentProjectFile() const;
     QString                             getCurrentLibraryPath() const;
     QString                             getCurrentCategoryName() const;
+    /*! Selected view file, else preferred cell view, else library/PDK root. '/' separators. */
+    QString                             selectedCommandLinePath() const;
 
     QString                             getCurrentGitPathForItem() const;
 

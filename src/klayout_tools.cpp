@@ -1,4 +1,5 @@
 #include "src/klayout_tools.h"
+#include "src/door_pdk_lock.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -462,7 +463,6 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
 
     // KLAYOUT_LIB must be a library search directory, not a Door .projects file. Pointing it at
     // the project path makes KLayout try to parse Door syntax (pdk(...)) and can break -rr startup.
-    Q_UNUSED(projectFile);
 
     const QString shellPdkRoot = parent.value(QStringLiteral("PDK_ROOT")).trimmed();
     const QString shellPdk = parent.value(QStringLiteral("PDK")).trimmed();
@@ -479,6 +479,8 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
     } else if(!shellPdk.isEmpty()) {
         env.insert(QStringLiteral("PDK"), shellPdk);
     }
+    env.insert(QStringLiteral("DOOR_PDK_LOCKED"),
+               doorPdkIsLocked(projectFile, pdkName) ? QStringLiteral("1") : QStringLiteral("0"));
 
     // Open-PDK (IHP): KLAYOUT_PATH=$KLAYOUT_HOME:$…/libs.tech/klayout:$…/libs.tech/klayout/tech
     //   klayout/     → technology .lyt/.lyp + python PCells (SG13_dev)

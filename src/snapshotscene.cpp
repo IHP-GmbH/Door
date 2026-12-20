@@ -1,10 +1,15 @@
 #include "snapshotscene.h"
 
 #include <QCryptographicHash>
+#include <QDataStream>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QHash>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QSaveFile>
 
 #include <algorithm>
 #include <cmath>
@@ -769,6 +774,11 @@ private:
                 for (const room::Point &point : polygon->points) {
                     poly << mapPoint(transform, scale, static_cast<double>(point.x), static_cast<double>(point.y));
                 }
+                // ROOM polygons store the ring without repeating the first vertex.
+                // Symbol outlines are drawn as polylines, so close the ring or one edge stays open.
+                if (poly.size() >= 3 && poly.first() != poly.last()) {
+                    poly << poly.first();
+                }
                 addStroke(poly, color, fillArea);
                 break;
             }
@@ -909,6 +919,191 @@ room::ViewType viewTypeForSnapshot(const QString &viewName)
 #endif
 
 } // namespace
+
+namespace {
+
+constexpr quint32 kLayoutSnapshotCacheMagic = 0x44534e50; // DSNP
+constexpr qint32 kLayoutSnapshotCacheVersion = 2;
+constexpr int kLayoutSnapshotMemoryCacheLimit = 4;
+
+QString layoutSnapshotCacheKey(const QString &path, const QString &cellName, const QString &groupHint)
+{
+    const QFileInfo info(path);
+    const QByteArray material = info.absoluteFilePath().toUtf8() + '|'
+        + QByteArray::number(info.size()) + '|'
+        + QByteArray::number(info.lastModified().toMSecsSinceEpoch()) + '|'
+        + cellName.toUtf8() + '|'
+        + groupHint.toUtf8() + '|'
+        + QByteArray::number(kLayoutSnapshotCacheVersion);
+    return QString::fromLatin1(QCryptographicHash::hash(material, QCryptographicHash::Md5).toHex());
+}
+
+QString layoutSnapshotCacheFile(const QString &key)
+{
+    return QDir::temp().filePath(QStringLiteral("door-snapshot-cache/%1.snap").arg(key));
+}
+
+struct LayoutSnapshotMemoryCache {
+    QMutex mutex;
+    QHash<QString, SnapshotScene> scenes;
+    QStringList order;
+};
+
+LayoutSnapshotMemoryCache &layoutSnapshotMemoryCache()
+{
+    static LayoutSnapshotMemoryCache cache;
+    return cache;
+}
+
+void rememberLayoutSnapshot(const QString &key, const SnapshotScene &scene)
+{
+    LayoutSnapshotMemoryCache &cache = layoutSnapshotMemoryCache();
+    QMutexLocker lock(&cache.mutex);
+    if (!cache.scenes.contains(key)) {
+        cache.order.append(key);
+    }
+    cache.scenes.insert(key, scene);
+    while (cache.order.size() > kLayoutSnapshotMemoryCacheLimit) {
+        cache.scenes.remove(cache.order.takeFirst());
+    }
+}
+
+bool recallLayoutSnapshot(const QString &key, SnapshotScene *scene)
+{
+    LayoutSnapshotMemoryCache &cache = layoutSnapshotMemoryCache();
+    QMutexLocker lock(&cache.mutex);
+    const auto it = cache.scenes.constFind(key);
+    if (it == cache.scenes.cend()) {
+        return false;
+    }
+    *scene = it.value();
+    return true;
+}
+
+bool readLayoutSnapshotCacheFile(const QString &filePath, const QString &key, SnapshotScene *scene)
+{
+    QFile file(filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QDataStream in(&file);
+    in.setVersion(QDataStream::Qt_5_15);
+    quint32 magic = 0;
+    qint32 version = 0;
+    QString storedKey;
+    in >> magic >> version >> storedKey;
+    if (in.status() != QDataStream::Ok || magic != kLayoutSnapshotCacheMagic
+        || version != kLayoutSnapshotCacheVersion || storedKey != key) {
+        return false;
+    }
+
+    SnapshotScene loaded;
+    qint32 strokeCount = 0;
+    in >> loaded.yUp >> loaded.bounds >> loaded.message >> strokeCount;
+    if (in.status() != QDataStream::Ok || strokeCount < 0 || strokeCount > 500000) {
+        return false;
+    }
+    loaded.strokes.reserve(strokeCount);
+    for (qint32 i = 0; i < strokeCount; ++i) {
+        SnapshotStroke stroke;
+        qint32 pointCount = 0;
+        QRgb rgba = 0;
+        in >> stroke.filled >> rgba >> pointCount;
+        if (in.status() != QDataStream::Ok || pointCount < 0 || pointCount > 1000000) {
+            return false;
+        }
+        stroke.color = QColor::fromRgba(rgba);
+        stroke.points.reserve(pointCount);
+        for (qint32 p = 0; p < pointCount; ++p) {
+            QPointF point;
+            in >> point;
+            stroke.points.append(point);
+        }
+        loaded.strokes.append(stroke);
+    }
+    qint32 labelCount = 0;
+    in >> labelCount;
+    if (in.status() != QDataStream::Ok || labelCount < 0 || labelCount > 100000) {
+        return false;
+    }
+    loaded.labels.reserve(labelCount);
+    for (qint32 i = 0; i < labelCount; ++i) {
+        SnapshotLabel label;
+        QRgb rgba = 0;
+        in >> label.pos >> label.text >> rgba;
+        label.color = QColor::fromRgba(rgba);
+        loaded.labels.append(label);
+    }
+    if (in.status() != QDataStream::Ok) {
+        return false;
+    }
+    *scene = loaded;
+    return true;
+}
+
+void writeLayoutSnapshotCacheFile(const QString &filePath, const QString &key, const SnapshotScene &scene)
+{
+    if (!QDir().mkpath(QFileInfo(filePath).absolutePath())) {
+        return;
+    }
+    QSaveFile file(filePath);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return;
+    }
+    QDataStream out(&file);
+    out.setVersion(QDataStream::Qt_5_15);
+    out << kLayoutSnapshotCacheMagic << kLayoutSnapshotCacheVersion << key;
+    out << scene.yUp << scene.bounds << scene.message << qint32(scene.strokes.size());
+    for (const SnapshotStroke &stroke : scene.strokes) {
+        out << stroke.filled << stroke.color.rgba() << qint32(stroke.points.size());
+        for (const QPointF &point : stroke.points) {
+            out << point;
+        }
+    }
+    out << qint32(scene.labels.size());
+    for (const SnapshotLabel &label : scene.labels) {
+        out << label.pos << label.text << label.color.rgba();
+    }
+    if (out.status() != QDataStream::Ok) {
+        file.cancelWriting();
+        return;
+    }
+    file.commit();
+}
+
+} // namespace
+
+bool loadCachedLayoutSnapshot(const QString &path,
+                              const QString &cellName,
+                              const QString &groupHint,
+                              SnapshotScene *scene)
+{
+    if (scene == nullptr || path.isEmpty() || !QFileInfo::exists(path)) {
+        return false;
+    }
+    const QString key = layoutSnapshotCacheKey(path, cellName, groupHint);
+    if (recallLayoutSnapshot(key, scene)) {
+        return true;
+    }
+    if (!readLayoutSnapshotCacheFile(layoutSnapshotCacheFile(key), key, scene)) {
+        return false;
+    }
+    rememberLayoutSnapshot(key, *scene);
+    return true;
+}
+
+void saveCachedLayoutSnapshot(const QString &path,
+                              const QString &cellName,
+                              const QString &groupHint,
+                              const SnapshotScene &scene)
+{
+    if (path.isEmpty() || !QFileInfo::exists(path) || scene.empty()) {
+        return;
+    }
+    const QString key = layoutSnapshotCacheKey(path, cellName, groupHint);
+    rememberLayoutSnapshot(key, scene);
+    writeLayoutSnapshotCacheFile(layoutSnapshotCacheFile(key), key, scene);
+}
 
 SnapshotScene loadCoreSnapshot(const QString &corePath,
                                const QString &viewName,

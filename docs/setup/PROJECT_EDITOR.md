@@ -2,6 +2,8 @@
 
 DOOR stores design libraries in a **project file** (`.projects` or `.lib`). Each line is a `define(library, path)` entry that maps a logical library name to a view file (GDS, OAS, LStream, or ROOM).
 
+Technology PDKs added to the project are **locked by default**. See [PDK lock](PDK_LOCK.md).
+
 The **Project Editor** is a Cadence Library Path Editor–style table for editing those entries without hand-editing the file.
 
 ## Open the editor
@@ -37,8 +39,9 @@ define("analogLib", "analogLib/R/R.symbol.room");
 
 | Pattern | Meaning |
 |---------|---------|
-| `analogLib/*` | All `*.room` files under `analogLib/` (recursive) |
-| `analogLib/MyDev/*` | All `*.room` views in cell folder `analogLib/MyDev/` |
+| `analogLib/*` | All view files under `analogLib/` (recursive): ROOM, GDS, OAS, LStream, plus `emsetup` / `emmodel` |
+| `analogLib/MyDev/*` | Views in cell folder `analogLib/MyDev/` |
+| `bench-t623/*` | Flat folder: `wafer.layout.room`, `wafer.gds`, `wafer.oas` become cell `wafer` |
 | `analogLib/R/R.symbol.room` | Single view file (classic form) |
 
 On **Save**, wildcard lines are preserved; individually registered files covered by a wildcard are not duplicated in the project file.
@@ -53,7 +56,7 @@ define("ihp_sg13g2", "sg13g2_stdcell/sg13g2_stdcell/sg13g2_stdcell.schematic.roo
 
 ## Editing
 
-- Type directly in **Library** and **Path** cells.
+- Type directly in **Library** and **Path** cells. While a path is being edited, **Delete** removes characters in the text. With the path row selected and not in edit mode, **Delete** removes that `define()` line from the project file.
 - An empty row at the bottom is always available for new entries.
 - **Return** moves to the next field as usual in a table.
 

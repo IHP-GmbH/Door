@@ -48,13 +48,14 @@ The session namespace already has:
 | `load(path)` | SKILL-style run a script into this session |
 | `define(library, path)` | Register an existing view with the open project (updates UI + `.projects`, no reload dialog) |
 | `undefine(library, path)` | Drop a view registration (file kept) |
+| `get_path()` | Selected view file, else the cell's preferred view, else library/PDK root. Forward slashes, so `db = room.open(get_path())` works on Windows |
 
 If `import room` fails, a red warning appears in Messages; install bindings from the Room repo (`pip install ./python`) or set the env vars above.
 
 ## Examples
 
 ```python
-db = room.open(r"C:/path/to/cell.schematic.room")
+db = room.open(get_path())   # selected view; Info Read Path uses the same '/' form
 print(db.cell_names())
 cell = db.find_cell(db.cell_names()[0])
 cxt = cell.content()          # sole view when the file has one content

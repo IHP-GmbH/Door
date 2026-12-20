@@ -85,7 +85,7 @@ There is no `wget` one-liner on Windows yet; the GUI updater is the supported pa
 | **Getting Started** | [Quick Start (5 min)](docs/getting-started/QUICK_START.md) |
 | **All Documentation** | [Documentation Index](docs/INDEX.md) |
 | **Setup Help** | [VS Code Setup](docs/setup/VSCODE_SETUP.md) |
-| **Project / libraries** | [Project Editor](docs/setup/PROJECT_EDITOR.md) · [Import](docs/setup/IMPORT.md) |
+| **Project / libraries** | [Project Editor](docs/setup/PROJECT_EDITOR.md) · [PDK lock](docs/setup/PDK_LOCK.md) · [Import](docs/setup/IMPORT.md) |
 | **Layout / ROOM** | [KLayout](docs/setup/KLAYOUT_INTEGRATION.md) · [ROOM](docs/setup/ROOM_INTEGRATION.md) · [API docs](https://ihp-gmbh.github.io/Room/) |
 | **Schematic (WSL)** | [Xschem integration](docs/setup/XSCHEM_INTEGRATION.md) |
 | **Command Line / API Help** | [Python console + autocomplete + ROOM API Help](docs/setup/PYTHON_CONSOLE.md) |

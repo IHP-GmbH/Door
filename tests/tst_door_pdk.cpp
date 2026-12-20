@@ -1,6 +1,7 @@
 #include "tst_door_pdk.h"
 
 #include "door_pdk.h"
+#include "door_pdk_lock.h"
 #include "door_pdk_descriptor_dialog.h"
 
 #include <QDir>
@@ -79,4 +80,30 @@ void DoorPdkTest::descriptorDialogSmoke()
     QString err;
     QVERIFY(!dlg.parseAndFillTree(QStringLiteral("{"), &err));
     QVERIFY(dlg.parseAndFillTree(openPdkTemplateJson(QStringLiteral("t")), &err));
+}
+
+void DoorPdkTest::pdkLockMissingFileMeansLocked()
+{
+    QTemporaryDir td;
+    QVERIFY(td.isValid());
+    const QString proj = td.path() + QStringLiteral("/demo.projects");
+    {
+        QFile f(proj);
+        QVERIFY(f.open(QIODevice::WriteOnly | QIODevice::Text));
+        f.write("project();\n");
+    }
+
+    QVERIFY(doorPdkIsLocked(proj, QStringLiteral("ihp-sg13g2")));
+    QVERIFY(doorPdkIsLocked(QString(), QStringLiteral("ihp-sg13g2")));
+    QVERIFY(!QFileInfo::exists(doorPdkLockFilePath(proj, QStringLiteral("ihp-sg13g2"))));
+
+    QString err;
+    QVERIFY(doorPdkUnlock(proj, QStringLiteral("ihp-sg13g2"), &err));
+    QVERIFY2(err.isEmpty(), qPrintable(err));
+    QVERIFY(QFileInfo::exists(doorPdkLockFilePath(proj, QStringLiteral("ihp-sg13g2"))));
+    QVERIFY(!doorPdkIsLocked(proj, QStringLiteral("ihp-sg13g2")));
+
+    QVERIFY(doorPdkLock(proj, QStringLiteral("ihp-sg13g2"), &err));
+    QVERIFY(!QFileInfo::exists(doorPdkLockFilePath(proj, QStringLiteral("ihp-sg13g2"))));
+    QVERIFY(doorPdkIsLocked(proj, QStringLiteral("ihp-sg13g2")));
 }

@@ -102,6 +102,7 @@ DOOR sets these when opening a schematic/symbol view with attached tech or desig
 | `LIBMAN_TECH_LIBRARY` | Semicolon-separated library names (`commonLib;ihp_sg13g2;…`) |
 | `QUCS_PRIMITIVE_LIB` | Qucs `<Lib>` bundle name for PDK cells |
 | `XSCHEM_PRIMITIVE_CACHE` | Temp dir where `core.tcl` materializes `.sym` files for Xschem |
+| `DOOR_PDK_LOCKED` | `1` if the project PDK is locked (default), `0` after **Unlock PDK…**. Xschem refuses Save of paths under the PDK while locked — see [PDK lock](PDK_LOCK.md) |
 
 `open-xschem-wsl.sh` converts Windows paths to WSL (`/mnt/c/...`) and passes variables through `WSLENV`.
 

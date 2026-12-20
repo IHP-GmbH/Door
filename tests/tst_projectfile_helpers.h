@@ -22,6 +22,8 @@ private slots:
     void schematicToolGetsProjectPdk();
     void saveCollapsesDirectoryLibraryDefines();
     void gdsOnlyCellSurvivesSaveReopen(); //!< Door#23 regression
+    void flatWildcardLoadsWaferViewsAndEmViews();
+    void saveCollapsesFlatFolderToWildcard();
     void missingSchematicToolNamesPathAndSetting();
     void renameKeepsSiblingAttachesAndMissingDefines(); //!< Door#39
     void saveKeepsAbsolutePathsAndComments(); //!< Door#42

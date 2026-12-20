@@ -44,9 +44,20 @@ def undefine(library, path):
     _emit("undefine", library=str(library), path=abs_path)
     return abs_path
 
+def get_path():
+    _emit("get_path")
+    line = sys.stdin.readline()
+    if not line:
+        raise RuntimeError("get_path: DOOR did not reply")
+    path = line.rstrip("\r\n")
+    if not path:
+        raise RuntimeError("get_path: select a project, cell, or view")
+    return path
+
 g["load"] = load
 g["define"] = define
 g["undefine"] = undefine
+g["get_path"] = get_path
 sys.stdout.flush(); sys.stderr.flush()
 while True:
     header = sys.stdin.readline()
@@ -419,6 +430,18 @@ bool PythonConsole::requestCompletions(const QString &expr)
     m_completionRequest = true;
     execute(QStringLiteral("@@COMPLETE@@%1").arg(id));
     return m_busy; // true if the request was accepted and is in flight
+}
+
+void PythonConsole::replyLine(const QString &line)
+{
+    if (!m_process || m_process->state() == QProcess::NotRunning) {
+        return;
+    }
+    QByteArray payload = line.toUtf8();
+    payload.replace('\n', ' ');
+    payload.replace('\r', ' ');
+    payload.append('\n');
+    m_process->write(payload);
 }
 
 void PythonConsole::onReadyRead()

@@ -188,6 +188,9 @@ void MainWindow::showGroupMenu(const QPoint &pos)
  **********************************************************************************************************************/
 void MainWindow::addNewGroup()
 {
+    if(refuseIfPdkLibraryLocked(getCurrentLibraryName())) {
+        return;
+    }
     QListWidgetItem *groupId = new QListWidgetItem;
     groupId->setText("CellName");
     groupId->setFlags(groupId->flags() | Qt::ItemIsEditable);
@@ -205,6 +208,9 @@ void MainWindow::removeSelectedGroup()
 {
     const QString libName = getCurrentLibraryName();
     if(libName.isEmpty()) {
+        return;
+    }
+    if(refuseIfPdkLibraryLocked(libName)) {
         return;
     }
 

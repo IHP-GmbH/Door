@@ -95,6 +95,7 @@ Forwarded for PDK / user config (Door#11 / #24):
 |----------|--------|
 | `KLAYOUT_HOME` | Passthrough if set; otherwise Door defaults to `%USERPROFILE%\KLayout` / `~/.klayout` when a project PDK is bound |
 | `PDK_ROOT` / `PDK` | **Project wins** when a technology PDK is added via **Projects → Add New…**. If the project has no PDK, Door passes through the shell values |
+| `DOOR_PDK_LOCKED` | `1` when the project PDK is locked (default; missing `<pdk>.pdk.lock` next to `.projects`), `0` when unlocked. See [PDK lock](PDK_LOCK.md) |
 | `KLAYOUT_PATH` | With a project PDK: `$KLAYOUT_HOME;$PDK_ROOT/$PDK/libs.tech/klayout` (+ `…/klayout/tech` when present — IHP DRC/LVS menu macros), then any **extra** folders from the shell's `KLAYOUT_PATH`. Without a project PDK: shell `KLAYOUT_PATH` as-is |
 
 Add `ihp-sg13g2` (or the Open-PDK tech folder) to the project for a self-contained Layout launch. Or export `PDK_ROOT`/`PDK` (and optionally `KLAYOUT_PATH`) before starting Door when the project has no PDK.

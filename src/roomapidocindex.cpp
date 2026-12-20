@@ -171,6 +171,8 @@ void RoomApiDocIndex::addSeedEntries()
          {}, QStringLiteral("Door Command Line: register a view in the open project")},
         {QStringLiteral("undefine"), QStringLiteral("undefine(library, path)"), QStringLiteral("python.html"),
          {}, QStringLiteral("Door Command Line: drop a view registration")},
+        {QStringLiteral("get_path"), QStringLiteral("get_path()"), QStringLiteral("python.html"),
+         {}, QStringLiteral("Door Command Line: path of the selected view, cell, or library")},
         {QStringLiteral("open"), QStringLiteral("room.open(path)"), QStringLiteral("python_database.html"),
          QStringLiteral("open"), QStringLiteral("Load a .room file")},
         {QStringLiteral("create"), QStringLiteral("room.create()"), QStringLiteral("python_database.html"),

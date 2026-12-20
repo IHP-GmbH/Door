@@ -39,6 +39,8 @@ public slots:
     void                                execute(const QString &code);
     /*! Ask the REPL for ``dir(expr)`` without echoing to Messages (``@@COMPLETE@@``). */
     bool                                requestCompletions(const QString &expr);
+    /*! Reply to a driver request that is blocked on one stdin line (``get_path()``). */
+    void                                replyLine(const QString &line);
 
 signals:
     void                                started(const QString &detail);

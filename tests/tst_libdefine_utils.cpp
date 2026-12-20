@@ -90,6 +90,8 @@ void LibDefineUtilsTest::wildcardDefine_libraryRootUsesParentForCellPattern()
     const QString projectDir = dir.path();
     QDir().mkpath(projectDir + "/analogLib/MyDev");
 
+    QVERIFY(writeTextFile(projectDir + "/analogLib/MyDev/MyDev.symbol.room", "core"));
+
     const QString root =
         libdefine::wildcardLibraryRoot(projectDir, QStringLiteral("analogLib/MyDev/*"));
     QCOMPARE(QDir::fromNativeSeparators(root),
@@ -116,6 +118,53 @@ void LibDefineUtilsTest::wildcardDefine_coversExpandedFiles()
                                                       corePath));
 }
 
+void LibDefineUtilsTest::wildcardDefine_expandsFlatFolderViews()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString projectDir = dir.path();
+    const QString bench = projectDir + QStringLiteral("/data/bench-t623");
+    QVERIFY(writeTextFile(bench + QStringLiteral("/wafer.layout.room"), QStringLiteral("room")));
+    QVERIFY(writeTextFile(bench + QStringLiteral("/wafer.gds"), QStringLiteral("gds")));
+    QVERIFY(writeTextFile(bench + QStringLiteral("/wafer.oas"), QStringLiteral("oas")));
+    QVERIFY(writeTextFile(bench + QStringLiteral("/wafer.emmodel.room"), QStringLiteral("em")));
+    QVERIFY(QDir().mkpath(bench + QStringLiteral("/wafer.emsetup")));
+    QVERIFY(writeTextFile(bench + QStringLiteral("/notes.txt"), QStringLiteral("skip")));
+
+    const QStringList expanded =
+        libdefine::expandWildcardDefinePath(projectDir, QStringLiteral("data/bench-t623/*"));
+    const auto normalizedPath = [](const QString &path) {
+        return QDir::fromNativeSeparators(QFileInfo(path).absoluteFilePath());
+    };
+    QStringList normalized;
+    for (const QString &path : expanded) {
+        normalized << normalizedPath(path);
+    }
+
+    QVERIFY(normalized.contains(normalizedPath(bench + QStringLiteral("/wafer.layout.room"))));
+    QVERIFY(normalized.contains(normalizedPath(bench + QStringLiteral("/wafer.gds"))));
+    QVERIFY(normalized.contains(normalizedPath(bench + QStringLiteral("/wafer.oas"))));
+    QVERIFY(normalized.contains(normalizedPath(bench + QStringLiteral("/wafer.emmodel.room"))));
+    QVERIFY(normalized.contains(normalizedPath(bench + QStringLiteral("/wafer.emsetup"))));
+    QVERIFY(!normalized.contains(normalizedPath(bench + QStringLiteral("/notes.txt"))));
+}
+
+void LibDefineUtilsTest::wildcardDefine_relativeParentFolderIsLibraryRoot()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString projectDir = dir.path() + QStringLiteral("/tests/data");
+    const QString bench = dir.path() + QStringLiteral("/data/bench-t623");
+    QVERIFY(QDir().mkpath(projectDir));
+    QVERIFY(writeTextFile(bench + QStringLiteral("/wafer.layout.room"), QStringLiteral("room")));
+
+    const QString pattern = QStringLiteral("../../data/bench-t623/*");
+    QCOMPARE(QDir::fromNativeSeparators(libdefine::wildcardLibraryRoot(projectDir, pattern)),
+             QDir::fromNativeSeparators(bench));
+}
+
 void LibDefineUtilsTest::commonLibraryRoot_fromCadenceStyleViews()
 {
     QTemporaryDir dir;
@@ -140,4 +189,33 @@ void LibDefineUtilsTest::commonLibraryRoot_fromCadenceStyleViews()
     QCOMPARE(libdefine::commonLibraryRootFromViewPaths(
                  QStringList{views.first(), dir.path() + QStringLiteral("/other/c/c.schematic.room")}),
              QString());
+}
+
+void LibDefineUtilsTest::commonLibraryRoot_rejectsCellNameMismatch()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString wafer = dir.path() + QStringLiteral("/data/bench-t623/wafer.layout.room");
+    QVERIFY(writeTextFile(wafer, QStringLiteral("room")));
+    QCOMPARE(libdefine::commonLibraryRootFromViewPaths(QStringList{wafer}), QString());
+}
+
+void LibDefineUtilsTest::commonFlatWildcardRoot_fromSharedFolder()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString bench = dir.path() + QStringLiteral("/data/bench-t623");
+    const QStringList views{
+        bench + QStringLiteral("/wafer.gds"),
+        bench + QStringLiteral("/wafer.layout.room"),
+        bench + QStringLiteral("/wafer.oas"),
+    };
+    for (const QString &path : views) {
+        QVERIFY(writeTextFile(path, QStringLiteral("view")));
+    }
+
+    QCOMPARE(QDir::fromNativeSeparators(libdefine::commonFlatWildcardRootFromViewPaths(views)),
+             QDir::fromNativeSeparators(bench));
 }

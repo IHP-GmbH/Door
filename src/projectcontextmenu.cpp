@@ -308,6 +308,11 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
                 extra += QStringLiteral("\tlibs.tech layers: ") + pdk.tech.layers + QLatin1Char('\n');
                 extra += QStringLiteral("\tlibs.tech DRC: ") + pdk.tech.drc + QLatin1Char('\n');
                 extra += QStringLiteral("\tlibs.tech LVS: ") + pdk.tech.lvs + QLatin1Char('\n');
+                extra += QStringLiteral("\tLock: ")
+                    + (doorPdkIsLocked(m_currentProjFile, pdkName)
+                           ? QStringLiteral("locked")
+                           : QStringLiteral("unlocked"))
+                    + QLatin1Char('\n');
                 break;
             }
             showFolderInfo(QStringLiteral("PDK"), pdkName,
@@ -324,6 +329,17 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
             editPdkDescriptor(pdkName, path);
         });
         menu->addAction(descAct);
+
+        const QString pdkNameForLock = currentItem->text(0);
+        const bool pdkLocked = doorPdkIsLocked(m_currentProjFile, pdkNameForLock);
+        QAction *lockAct = new QAction(pdkLocked ? tr("&Unlock PDK…") : tr("&Lock PDK"), this);
+        lockAct->setStatusTip(pdkLocked
+                                  ? tr("Allow writes to PDK symbols. Overwriting is at your own responsibility.")
+                                  : tr("Protect PDK symbols from overwrite."));
+        connect(lockAct, &QAction::triggered, this, [this, pdkNameForLock]() {
+            togglePdkLock(pdkNameForLock);
+        });
+        menu->addAction(lockAct);
 
         QAction *removeAct = new QAction(tr("&Remove PDK"), this);
         connect(removeAct, &QAction::triggered, this, [this, currentItem]() {
@@ -650,6 +666,11 @@ void MainWindow::pasteSelectedData()
 
         const QString tarLibName = getCurrentLibraryName();
         const QString tarLibPath = getCurrentLibraryPath();
+        if(refuseIfPdkLibraryLocked(tarLibName)) {
+            m_copyData.clear();
+            m_currentCopyState = NONE;
+            return;
+        }
         if(tarLibName.isEmpty() || !QFileInfo(tarLibPath).isDir()) {
             error(tr("Select a directory library as the paste target."), false);
             m_copyData.clear();
@@ -709,6 +730,11 @@ void MainWindow::pasteSelectedData()
     else if(isViewCopied()) {
         const QString tarLibName = getCurrentLibraryName();
         const QString tarGroupName = getCurrentGroupName();
+        if(refuseIfPdkLibraryLocked(tarLibName)) {
+            m_copyData.clear();
+            m_currentCopyState = NONE;
+            return;
+        }
         if(tarLibName.isEmpty() || tarGroupName.isEmpty()) {
             error(tr("Select a target cell before pasting a view."), false);
             m_copyData.clear();
@@ -1021,13 +1047,14 @@ void MainWindow::showFolderInfo(const QString &title, const QString &alias, cons
 
     QString msg = title + ": \n";
     msg += "\tName: " + alias + "\n";
-    msg += "\tRead Path: " + folderPath + "\n";
+    // Forward slashes: the line is copied into Python strings on Windows.
+    msg += "\tRead Path: " + QDir::fromNativeSeparators(folderPath) + "\n";
     msg += "\tOwner: " + owner + "\n";
     msg += "\tGroup: " + group + "\n";
     msg += "\tLast Modify: " + lastModify + "\n";
     msg += "\tPermissions: " + permissions + "\n";
     if(!extraLines.isEmpty()) {
-        msg += extraLines;
+        msg += QString(extraLines).replace(QLatin1Char('\\'), QLatin1Char('/'));
     }
 
     info(msg, clear);

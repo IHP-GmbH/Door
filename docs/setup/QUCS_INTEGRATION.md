@@ -137,6 +137,7 @@ Same primitive env as Xschem (`projectfile.cpp`):
 | `CORE_PRIMITIVE_LIBS_FILE` | List of `*.symbol.room` (design + tech) |
 | `LIBMAN_TECH_LIBRARY` | Library names |
 | `QUCS_PRIMITIVE_LIB` | `IHP_PDK_nonlinear_components` (Qucs `<Lib>` bundle) |
+| `DOOR_PDK_LOCKED` | `1` if the project PDK is locked (default), `0` if unlocked — see [PDK lock](PDK_LOCK.md) |
 
 Qucs-S ROOM load uses `PrimitiveResolver` + skips Xschem-only decorations (`code_shown`, `launcher`, …).
 

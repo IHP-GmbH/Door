@@ -41,6 +41,18 @@ SnapshotScene loadCoreSnapshot(const QString &corePath,
                                const SnapshotSymbolResolver &symbolPathForCell,
                                const QString &cellName = QString());
 
+/*! Reuse a layout snapshot already built for this file revision and focus. */
+bool loadCachedLayoutSnapshot(const QString &path,
+                              const QString &cellName,
+                              const QString &groupHint,
+                              SnapshotScene *scene);
+
+/*! Keep a finished layout snapshot so the next open of the same file skips decode. */
+void saveCachedLayoutSnapshot(const QString &path,
+                              const QString &cellName,
+                              const QString &groupHint,
+                              const SnapshotScene &scene);
+
 /*!
  * From an EmModel ROOM file, resolve topology.layoutPath when it points at a
  * ROOM layout (*.layout.room / *.room). Relative paths are resolved beside the

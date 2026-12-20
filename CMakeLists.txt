@@ -27,7 +27,9 @@ endif()
 
 find_package(Qt5 REQUIRED COMPONENTS Core Gui Widgets Network Concurrent)
 
-if(WIN32)
+# Qt MinGW 8.1 ships its own zlib headers. Newer compilers such as MSYS GCC 16
+# must not see those headers: they redefine the CRT and the Room build fails.
+if(WIN32 AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS 9)
     set(ZLIB_INCLUDE_DIR "C:/Qt/Tools/mingw810_64/x86_64-w64-mingw32/include")
     set(ZLIB_LIBRARY "C:/Qt/Tools/mingw810_64/x86_64-w64-mingw32/lib/libz.a")
 endif()
@@ -172,6 +174,7 @@ set(SOURCES
     src/libfileparser.cpp
     src/libdefine_utils.cpp
     src/door_pdk.cpp
+    src/door_pdk_lock.cpp
     src/door_pdk_descriptor_dialog.cpp
     oas/oasReadAsync.cpp
     oas/oasReader.cpp
@@ -298,6 +301,7 @@ set(HEADERS
     src/libfileparser.h
     src/libdefine_utils.h
     src/door_pdk.h
+    src/door_pdk_lock.h
     src/door_pdk_descriptor_dialog.h
     oas/oasReader.h
     src/lstreamcellreader.h

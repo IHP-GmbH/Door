@@ -13,7 +13,11 @@ private slots:
     void wildcardDefine_libraryRootUsesTopLevelDirectory();
     void wildcardDefine_libraryRootUsesParentForCellPattern();
     void wildcardDefine_coversExpandedFiles();
+    void wildcardDefine_expandsFlatFolderViews();
+    void wildcardDefine_relativeParentFolderIsLibraryRoot();
     void commonLibraryRoot_fromCadenceStyleViews();
+    void commonLibraryRoot_rejectsCellNameMismatch();
+    void commonFlatWildcardRoot_fromSharedFolder();
 };
 
 #endif // TST_LIBDEFINE_UTILS_H

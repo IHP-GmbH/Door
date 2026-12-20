@@ -429,8 +429,9 @@ See [IMPORT.md](../setup/IMPORT.md).
 3. **Project Editor**: See [PROJECT_EDITOR.md](../setup/PROJECT_EDITOR.md)
 4. **Import**: See [IMPORT.md](../setup/IMPORT.md)
 5. **Xschem / WSL**: See [XSCHEM_INTEGRATION.md](../setup/XSCHEM_INTEGRATION.md)
-6. **Dependencies**: See [DEPENDENCIES.md](../getting-started/DEPENDENCIES.md)
-7. **All docs**: See [Documentation Index](../INDEX.md)
+6. **PDK locked / cannot overwrite PDK symbols**: See [PDK_LOCK.md](../setup/PDK_LOCK.md)
+7. **Dependencies**: See [DEPENDENCIES.md](../getting-started/DEPENDENCIES.md)
+8. **All docs**: See [Documentation Index](../INDEX.md)
 
 ---
 

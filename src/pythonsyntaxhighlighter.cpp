@@ -41,7 +41,7 @@ PythonSyntaxHighlighter::PythonSyntaxHighlighter(QTextDocument *parent, bool pro
 
     const QStringList builtins = {
         QStringLiteral("\\broom\\b"), QStringLiteral("\\bload\\b"), QStringLiteral("\\bdefine\\b"),
-        QStringLiteral("\\bundefine\\b"), QStringLiteral("\\bprint\\b"), QStringLiteral("\\blen\\b"),
+        QStringLiteral("\\bundefine\\b"), QStringLiteral("\\bget_path\\b"), QStringLiteral("\\bprint\\b"), QStringLiteral("\\blen\\b"),
         QStringLiteral("\\brange\\b"), QStringLiteral("\\blist\\b"), QStringLiteral("\\bdict\\b"),
         QStringLiteral("\\bstr\\b"), QStringLiteral("\\bint\\b"), QStringLiteral("\\bfloat\\b"),
         QStringLiteral("\\btype\\b"), QStringLiteral("\\bisinstance\\b"), QStringLiteral("\\bhasattr\\b"),

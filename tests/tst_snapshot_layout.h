@@ -25,6 +25,8 @@ private slots:
     void loadCoreSnapshot_layoutGroupNameMissingFallsBackToTop();
     void loadCoreSnapshot_layoutDrawsInstanceArrays();
     void loadCoreSnapshot_layoutTreeCellFramesOnlyThatCell();
+    void loadCoreSnapshot_symbolPolygonOutlineIsClosed();
+    void layoutSnapshotCache_reloadsSameStrokes();
 
     void isForeignLayoutSnapshotPath_matchesGdsAndOasis();
     void loadCoreSnapshot_gdsRootDrawsTopWithChild();

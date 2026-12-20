@@ -90,10 +90,13 @@ ProjectEditor::ProjectEditor(MainWindow *parent)
                 });
     }
 
-    // Delete key removes a define() entry from the project file only.
-    auto *delShortcut = new QShortcut(QKeySequence::Delete, this);
-    delShortcut->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(delShortcut, &QShortcut::activated, this, &ProjectEditor::on_btnRemovePath_clicked);
+    // Delete removes a define() row only while the path tree has focus.
+    // While a path QLineEdit is open, Delete must edit the text, not drop the row.
+    if (m_browserTree) {
+        auto *delShortcut = new QShortcut(QKeySequence::Delete, m_browserTree);
+        delShortcut->setContext(Qt::WidgetShortcut);
+        connect(delShortcut, &QShortcut::activated, this, &ProjectEditor::on_btnRemovePath_clicked);
+    }
 
     updateToolbarLabels();
 }
