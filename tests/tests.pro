@@ -39,6 +39,7 @@ SOURCES += \
     $$PWD/../src/libfileparser.cpp \
     $$PWD/../src/libdefine_utils.cpp \
     $$PWD/../src/door_pdk.cpp \
+    $$PWD/../src/door_pdk_lock.cpp \
     $$PWD/../src/door_pdk_descriptor_dialog.cpp \
     $$PWD/../src/klayout_tools.cpp \
     $$PWD/../src/klayoutCellResolver.cpp \
@@ -149,6 +150,7 @@ HEADERS += \
     $$PWD/tst_libman_gui.h \
     $$PWD/../src/mainwindow.h \
     $$PWD/../src/door_pdk.h \
+    $$PWD/../src/door_pdk_lock.h \
     $$PWD/../src/door_pdk_descriptor_dialog.h \
     $$PWD/../src/assistant/assistantmcp.h \
     $$PWD/../src/assistant/assistantagent.h \

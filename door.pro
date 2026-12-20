@@ -31,6 +31,7 @@ SOURCES += \
     src/libfileparser.cpp \
     src/libdefine_utils.cpp \
     src/door_pdk.cpp \
+    src/door_pdk_lock.cpp \
     src/door_pdk_descriptor_dialog.cpp \
     oas/oasReadAsync.cpp \
     oas/oasReader.cpp \
@@ -144,6 +145,7 @@ HEADERS += \
     src/libfileparser.h \
     src/libdefine_utils.h \
     src/door_pdk.h \
+    src/door_pdk_lock.h \
     src/door_pdk_descriptor_dialog.h \
     oas/oasReader.h \
     src/lstreamcellreader.h \
