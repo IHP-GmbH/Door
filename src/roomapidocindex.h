@@ -22,6 +22,8 @@ public:
 
     /*! Resolve docs/html root (RoomPath checkout, sibling, or bundled next to door). */
     static QString resolveDocsRoot(const QString &appDirHint = QString());
+    /*! Door Command Line help page for get_path / define / undefine / load. */
+    static QString resolveCmlHelpFile(const QString &appDirHint = QString());
 
     bool load(const QString &docsRoot);
     bool isLoaded() const { return m_loaded; }

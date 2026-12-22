@@ -231,6 +231,12 @@
         <property name="orientation">
          <enum>Qt::Vertical</enum>
         </property>
+        <property name="handleWidth">
+         <number>8</number>
+        </property>
+        <property name="childrenCollapsible">
+         <bool>false</bool>
+        </property>
         <widget class="QGroupBox" name="groupMessages">
          <property name="title">
           <string>Messages</string>
@@ -278,8 +284,8 @@
           </property>
           <item>
            <widget class="QPlainTextEdit" name="editPythonCommand">
-            <property name="maximumHeight">
-             <number>120</number>
+            <property name="minimumHeight">
+             <number>56</number>
             </property>
             <property name="tabChangesFocus">
              <bool>false</bool>

@@ -30,6 +30,7 @@
 #include <QTextCharFormat>
 #include <QTextEdit>
 #include <QPlainTextEdit>
+#include <QSizePolicy>
 #include <QFont>
 #include <QKeyEvent>
 #include <QStandardPaths>
@@ -787,7 +788,7 @@ void MainWindow::loadSettings()
         if (!messagesState.isEmpty()) {
             m_ui->splitterMessages->restoreState(messagesState);
         } else {
-            m_ui->splitterMessages->setSizes({300, 80});
+            m_ui->splitterMessages->setSizes({300, 110});
         }
     }
     if (m_ui->splitterBottom) {
@@ -2517,17 +2518,24 @@ QString MainWindow::selectedCommandLinePath() const
     QString cellName = getCurrentGroupName();
     if(cellName.isEmpty() && m_ui && m_ui->listGroups) {
         QListWidgetItem *item = m_ui->listGroups->currentItem();
-        if(item && item->isSelected()) {
+        if(item) {
             cellName = item->text().trimmed();
         }
+    }
+    // Command Line focus can clear the cell highlight while the browser still shows the cell.
+    if(cellName.isEmpty() && m_ui && m_ui->txtCellSearch) {
+        cellName = m_ui->txtCellSearch->text().trimmed();
     }
 
     QString viewName = getCurrentViewName();
     if(viewName.isEmpty() && m_ui && m_ui->listViews) {
         QTreeWidgetItem *item = m_ui->listViews->currentItem();
-        if(item && item->isSelected()) {
+        if(item) {
             viewName = item->text(0).trimmed();
         }
+    }
+    if(viewName.isEmpty() && m_ui && m_ui->txtViewSearch) {
+        viewName = m_ui->txtViewSearch->text().trimmed();
     }
 
     if(!libName.isEmpty() && !cellName.isEmpty() && !viewName.isEmpty()) {
@@ -3529,6 +3537,14 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
 {
     if (obj == m_ui->editPythonCommand && event->type() == QEvent::KeyPress) {
         auto *keyEvent = static_cast<QKeyEvent *>(event);
+        // A running command keeps the editor visible and read-only. Swallow edits
+        // and history keys; copy and select-all still work.
+        if (m_ui->editPythonCommand->isReadOnly()) {
+            if (keyEvent->matches(QKeySequence::Copy) || keyEvent->matches(QKeySequence::SelectAll)) {
+                return false;
+            }
+            return true;
+        }
         const bool completerVisible = pythonCompleterVisible();
 
         // F1 — context help for selection / word under cursor
@@ -3541,7 +3557,7 @@ bool MainWindow::eventFilter(QObject *obj, QEvent *event)
         if (keyEvent->key() == Qt::Key_Space
             && (keyEvent->modifiers() & Qt::ControlModifier)
             && !(keyEvent->modifiers() & Qt::AltModifier)) {
-            triggerPythonCompletion();
+            triggerPythonCompletion(true, true);
             return true;
         }
 
@@ -4101,8 +4117,8 @@ void MainWindow::updateMessagesPanelVisibility()
     }
     if (showMessages && showCommand) {
         const QList<int> sizes = m_ui->splitterMessages->sizes();
-        if (sizes.size() == 2 && (sizes.at(0) < 40 || sizes.at(1) < 40)) {
-            m_ui->splitterMessages->setSizes({300, 80});
+        if (sizes.size() == 2 && (sizes.at(0) < 64 || sizes.at(1) < 88)) {
+            m_ui->splitterMessages->setSizes({300, 110});
         }
     }
 }
@@ -5839,6 +5855,25 @@ void MainWindow::setupPythonConsole()
     m_ui->editPythonCommand->setFont(mono);
     m_ui->editPythonCommand->installEventFilter(this);
     m_ui->editPythonCommand->setTabChangesFocus(false);
+    // The editor follows the Messages/Command Line splitter. A fixed maximum
+    // height left empty space in a tall pane and let the pane shrink away.
+    m_ui->editPythonCommand->setMinimumHeight(56);
+    m_ui->editPythonCommand->setMaximumHeight(QWIDGETSIZE_MAX);
+    m_ui->editPythonCommand->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    if (m_ui->groupCommandLine) {
+        m_ui->groupCommandLine->setMinimumHeight(96);
+    }
+    if (m_ui->groupMessages) {
+        m_ui->groupMessages->setMinimumHeight(72);
+    }
+    if (m_ui->splitterMessages) {
+        m_ui->splitterMessages->setChildrenCollapsible(false);
+        m_ui->splitterMessages->setCollapsible(0, false);
+        m_ui->splitterMessages->setCollapsible(1, false);
+        m_ui->splitterMessages->setStretchFactor(0, 1);
+        m_ui->splitterMessages->setStretchFactor(1, 0);
+        m_ui->splitterMessages->setHandleWidth(8);
+    }
 
     if (!m_pythonHighlighter) {
         m_pythonHighlighter = new PythonSyntaxHighlighter(m_ui->editPythonCommand->document());
@@ -5872,11 +5907,18 @@ void MainWindow::setupPythonConsole()
             return;
         }
         if (typed.isLetterOrNumber() || typed == QLatin1Char('_')) {
-            // Top-level names (get_path, define, …) complete while typing, same as members after '.'.
+            // Automatic popup starts at 3 characters. Ctrl+Space can open it earlier;
+            // once it is open, keep refining even if the prefix drops below 3.
             int prefixStart = -1;
             const QString prefix = pythonCompletionPrefix(&prefixStart);
-            if (!prefix.isEmpty()) {
+            const QString textNow = m_ui->editPythonCommand->toPlainText();
+            const bool afterDot =
+                prefixStart > 0 && prefixStart <= textNow.size()
+                && textNow.at(prefixStart - 1) == QLatin1Char('.');
+            if (afterDot || prefix.size() >= 3 || pythonCompleterVisible()) {
                 triggerPythonCompletion();
+            } else {
+                hidePythonCompleter();
             }
             return;
         }
@@ -6268,7 +6310,7 @@ void MainWindow::notePythonBindings(const QString &code)
     }
 }
 
-void MainWindow::triggerPythonCompletion(bool requestLive)
+void MainWindow::triggerPythonCompletion(bool requestLive, bool explicitRequest)
 {
     if (m_pythonCompleterInserting) {
         return;
@@ -6289,6 +6331,12 @@ void MainWindow::triggerPythonCompletion(bool requestLive)
 
     // No lone empty-prefix popup except right after '.'.
     if (!afterDot && prefix.isEmpty()) {
+        hidePythonCompleter();
+        return;
+    }
+    // While typing a bare name, wait for 3 characters unless the user asked
+    // with Ctrl+Space or the popup is already open.
+    if (!explicitRequest && !afterDot && prefix.size() < 3 && !pythonCompleterVisible()) {
         hidePythonCompleter();
         return;
     }
@@ -6428,13 +6476,36 @@ bool MainWindow::recallPythonHistory(int delta)
     return true;
 }
 
+void MainWindow::setPythonCommandLineBusy(bool busy)
+{
+    if (!m_ui || !m_ui->editPythonCommand) {
+        return;
+    }
+    // Read-only keeps the box painted. Disabling QPlainTextEdit made it vanish
+    // for the whole command, which on wafer open lasts as long as the load.
+    m_ui->editPythonCommand->setEnabled(true);
+    m_ui->editPythonCommand->setReadOnly(busy);
+    if (m_ui->groupCommandLine) {
+        m_ui->groupCommandLine->setTitle(busy ? tr("Command Line (running)")
+                                              : tr("Command Line"));
+    }
+    if (!busy && m_pythonClearCommandOnFinish) {
+        m_pythonClearCommandOnFinish = false;
+        m_ui->editPythonCommand->clear();
+    }
+}
+
 void MainWindow::runPythonCommand()
 {
-    if (!m_pythonConsole) {
+    if (!m_pythonConsole || !m_ui || !m_ui->editPythonCommand) {
+        return;
+    }
+    if (m_ui->editPythonCommand->isReadOnly()) {
         return;
     }
 
-    QString code = m_ui->editPythonCommand->textCursor().hasSelection()
+    const bool ranSelection = m_ui->editPythonCommand->textCursor().hasSelection();
+    QString code = ranSelection
                        ? m_ui->editPythonCommand->textCursor().selectedText().replace(QChar(0x2029), QLatin1Char('\n'))
                        : m_ui->editPythonCommand->toPlainText();
     code = code.trimmed();
@@ -6447,11 +6518,10 @@ void MainWindow::runPythonCommand()
 
     echoPythonCode(code);
 
-    m_ui->editPythonCommand->setEnabled(false);
+    hidePythonCompleter();
+    m_pythonClearCommandOnFinish = !ranSelection;
+    setPythonCommandLineBusy(true);
     m_pythonConsole->execute(code);
-    if (!m_ui->editPythonCommand->textCursor().hasSelection()) {
-        m_ui->editPythonCommand->clear();
-    }
 }
 
 void MainWindow::onPythonConsoleOutput(const QString &text)
@@ -6475,17 +6545,17 @@ void MainWindow::onPythonConsoleStarted(const QString &detail)
 void MainWindow::onPythonConsoleFailed(const QString &reason)
 {
     error(reason, false);
-    m_ui->editPythonCommand->setEnabled(true);
+    setPythonCommandLineBusy(false);
 }
 
 void MainWindow::onPythonCommandFinished(bool)
 {
     if (m_pythonAwaitingCompletions) {
-        // Silent @@COMPLETE@@ finished — Command Line was never disabled.
+        // Silent @@COMPLETE@@ finished — Command Line was never locked.
         m_pythonAwaitingCompletions = false;
         return;
     }
-    m_ui->editPythonCommand->setEnabled(true);
+    setPythonCommandLineBusy(false);
     m_ui->editPythonCommand->setFocus(Qt::OtherFocusReason);
 }
 

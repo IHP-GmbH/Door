@@ -145,6 +145,23 @@ QString RoomApiDocIndex::resolveDocsRoot(const QString &appDirHint)
     return {};
 }
 
+QString RoomApiDocIndex::resolveCmlHelpFile(const QString &appDirHint)
+{
+    const QString appDir =
+        appDirHint.isEmpty() ? QCoreApplication::applicationDirPath() : appDirHint;
+    QDir walk(appDir);
+    for (int i = 0; i < 8; ++i) {
+        const QString candidate = walk.filePath(QStringLiteral("docs/cml/command_line.html"));
+        if (QFileInfo::exists(candidate)) {
+            return QFileInfo(candidate).absoluteFilePath();
+        }
+        if (!walk.cdUp()) {
+            break;
+        }
+    }
+    return {};
+}
+
 void RoomApiDocIndex::clear()
 {
     m_entries.clear();
@@ -162,17 +179,23 @@ void RoomApiDocIndex::addEntry(const Entry &entry)
 
 void RoomApiDocIndex::addSeedEntries()
 {
+    const QString cmlHelp = resolveCmlHelpFile();
+    const QString cmlFile = cmlHelp.isEmpty() ? QStringLiteral("python.html") : cmlHelp;
     const Entry seeds[] = {
         {QStringLiteral("room"), QStringLiteral("room"), QStringLiteral("python.html"),
          {}, QStringLiteral("ROOM Python package (import room)")},
-        {QStringLiteral("load"), QStringLiteral("load(path)"), QStringLiteral("python.html"),
-         {}, QStringLiteral("Door Command Line: run a script in this session")},
-        {QStringLiteral("define"), QStringLiteral("define(library, path)"), QStringLiteral("python.html"),
-         {}, QStringLiteral("Door Command Line: register a view in the open project")},
-        {QStringLiteral("undefine"), QStringLiteral("undefine(library, path)"), QStringLiteral("python.html"),
-         {}, QStringLiteral("Door Command Line: drop a view registration")},
-        {QStringLiteral("get_path"), QStringLiteral("get_path()"), QStringLiteral("python.html"),
-         {}, QStringLiteral("Door Command Line: path of the selected view, cell, or library")},
+        {QStringLiteral("load"), QStringLiteral("load(path)"), cmlFile,
+         cmlHelp.isEmpty() ? QString() : QStringLiteral("load"),
+         QStringLiteral("Door Command Line: run a script in this session")},
+        {QStringLiteral("define"), QStringLiteral("define(library, path)"), cmlFile,
+         cmlHelp.isEmpty() ? QString() : QStringLiteral("define"),
+         QStringLiteral("Door Command Line: register a view in the open project")},
+        {QStringLiteral("undefine"), QStringLiteral("undefine(library, path)"), cmlFile,
+         cmlHelp.isEmpty() ? QString() : QStringLiteral("undefine"),
+         QStringLiteral("Door Command Line: drop a view registration")},
+        {QStringLiteral("get_path"), QStringLiteral("get_path()"), cmlFile,
+         cmlHelp.isEmpty() ? QString() : QStringLiteral("get_path"),
+         QStringLiteral("Door Command Line: path of the selected view, cell, or library")},
         {QStringLiteral("open"), QStringLiteral("room.open(path)"), QStringLiteral("python_database.html"),
          QStringLiteral("open"), QStringLiteral("Load a .room file")},
         {QStringLiteral("create"), QStringLiteral("room.create()"), QStringLiteral("python_database.html"),
@@ -330,7 +353,10 @@ QUrl RoomApiDocIndex::urlFor(const Entry &entry) const
     if (m_docsRoot.isEmpty() || entry.file.isEmpty()) {
         return {};
     }
-    QUrl url = QUrl::fromLocalFile(QDir(m_docsRoot).filePath(entry.file));
+    const QString filePath = QFileInfo(entry.file).isAbsolute()
+                                 ? QFileInfo(entry.file).absoluteFilePath()
+                                 : QDir(m_docsRoot).filePath(entry.file);
+    QUrl url = QUrl::fromLocalFile(filePath);
     if (!entry.fragment.isEmpty()) {
         url.setFragment(entry.fragment);
     }

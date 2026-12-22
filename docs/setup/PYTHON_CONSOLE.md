@@ -18,8 +18,8 @@ DOOR embeds a Virtuoso-style **Command Line** under **Messages** for interactive
 | **Enter** | Run the buffer (or selection); accepts autocomplete when the popup is open |
 | **Shift+Enter** | New line |
 | **↑ / ↓** | Command history (on the first / last line of a multiline buffer) |
-| **F1** | Open **API Help** and search the selected word / word under cursor (Command Line or Messages), like Qt Creator |
-| **Ctrl+Space** | Autocomplete (ROOM API symbols + keywords); also offered after typing `.` |
+| **F1** | Open **API Help** and search the selected word / word under cursor (Command Line or Messages), like Qt Creator. `get_path`, `define`, `undefine` and `load` open the Command Line help page |
+| **Ctrl+Space** | Autocomplete (ROOM API symbols + keywords). While typing a bare name the popup starts at 3 characters; after `.` it opens immediately |
 
 Messages echo Python with a `>>>` / `...` prefix and Python syntax highlighting on those lines only (errors and plain logs stay unstyled).
 

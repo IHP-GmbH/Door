@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Door Command Line</title>
+  <style>
+    body { font-family: Segoe UI, sans-serif; color: #243038; line-height: 1.45; margin: 16px 18px 28px; }
+    h1 { font-size: 1.35rem; margin: 0 0 8px; }
+    h2 { font-size: 1.12rem; margin: 22px 0 8px; }
+    p, li { font-size: 0.95rem; }
+    code, pre { font-family: Consolas, monospace; background: #dde1e5; }
+    code { padding: 0 4px; }
+    pre { padding: 8px 10px; overflow-x: auto; }
+    a { color: #0550ae; }
+    .sig { font-family: Consolas, monospace; font-size: 1.02rem; }
+  </style>
+</head>
+<body>
+  <h1>Door Command Line</h1>
+  <p>These names are already in the Command Line session. They are Door helpers, not part of the ROOM Python package.</p>
+  <ul>
+    <li><a href="#get_path"><code>get_path()</code></a> — path of the current selection</li>
+    <li><a href="#define"><code>define(library, path)</code></a> — register a view in the open project</li>
+    <li><a href="#undefine"><code>undefine(library, path)</code></a> — drop a view registration</li>
+    <li><a href="#load"><code>load(path)</code></a> — run a script in this session</li>
+  </ul>
+
+  <h2 id="get_path"><span class="sig">get_path()</span></h2>
+  <p>Returns the path of the current Door selection, with forward slashes, so <code>room.open(get_path())</code> works on Windows.</p>
+  <p>The value is chosen in this order:</p>
+  <ol>
+    <li>the selected view file</li>
+    <li>otherwise the cell’s preferred view file, or the cell directory if no view file is available</li>
+    <li>otherwise the selected PDK root</li>
+    <li>otherwise the selected library path</li>
+  </ol>
+  <p>Raises <code>RuntimeError</code> when nothing is selected.</p>
+  <pre>a = get_path()
+print(a)
+db = room.open(get_path())</pre>
+
+  <h2 id="define"><span class="sig">define(library, path)</span></h2>
+  <p>Registers an existing view file with the open project. Door derives the cell and view names from <code>path</code>, updates the Project / Cell / View lists, and writes the <code>define(...)</code> line into the open <code>.projects</code> file. This does not show the reload dialog.</p>
+  <p>Requires an open project. <code>path</code> must exist. Returns the absolute path.</p>
+  <pre>define("module_0_foundations", r"C:/path/to/my_rect/my_rect.layout.room")</pre>
+
+  <h2 id="undefine"><span class="sig">undefine(library, path)</span></h2>
+  <p>Removes a view registration from the open project. The file on disk is kept. Requires an open project. Returns the absolute path.</p>
+  <pre>undefine("module_0_foundations", r"C:/path/to/my_rect/my_rect.layout.room")</pre>
+
+  <h2 id="load"><span class="sig">load(path)</span></h2>
+  <p>Runs a Python script in the current Command Line session. Names already bound in the session, including <code>room</code>, stay visible. The file is read as UTF-8.</p>
+  <pre>load(r"C:/path/to/myscript.py")</pre>
+</body>
+</html>

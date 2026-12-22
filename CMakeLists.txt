@@ -411,6 +411,13 @@ add_custom_command(TARGET door POST_BUILD
             "$<TARGET_FILE_DIR:door>/python/libman_console.py"
     COMMENT "Deploying door_console.py next to door"
 )
+add_custom_command(TARGET door POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:door>/docs/cml"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "${CMAKE_SOURCE_DIR}/docs/cml/command_line.html"
+            "$<TARGET_FILE_DIR:door>/docs/cml/command_line.html"
+    COMMENT "Deploying Command Line help next to door"
+)
 
 # Shipped Assistant skills next to door.exe (editable overrides go to AppData).
 add_custom_command(TARGET door POST_BUILD
@@ -469,6 +476,25 @@ if(DOOR_DEPLOY_ROOM_PYTHON)
                         "$<TARGET_FILE_DIR:door>/python/room/$<TARGET_FILE_NAME:room_c>"
                 COMMENT "Deploying room_c next to bundled Room Python package"
             )
+        endif()
+        # ROOM_C_DLL points at build/python/libroom_c.dll. That folder must carry
+        # the same MinGW runtime that built room_c; otherwise Python can bind an
+        # ucrt64 libstdc++ and room.open fails with a missing seekg entry point.
+        if(WIN32 AND CMAKE_CXX_COMPILER)
+            get_filename_component(_DOOR_CXX_BIN "${CMAKE_CXX_COMPILER}" DIRECTORY)
+            foreach(_door_rt libwinpthread-1.dll libgcc_s_seh-1.dll libstdc++-6.dll zlib1.dll)
+                if(EXISTS "${_DOOR_CXX_BIN}/${_door_rt}")
+                    add_custom_command(TARGET door POST_BUILD
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                                "${_DOOR_CXX_BIN}/${_door_rt}"
+                                "$<TARGET_FILE_DIR:door>/python/${_door_rt}"
+                        COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                                "${_DOOR_CXX_BIN}/${_door_rt}"
+                                "$<TARGET_FILE_DIR:door>/python/room/${_door_rt}"
+                        COMMENT "Deploying ${_door_rt} next to room_c"
+                    )
+                endif()
+            endforeach()
         endif()
         message(STATUS "DOOR: will deploy Room Python from ${DOOR_ROOM_SOURCE_DIR}/python")
     endif()

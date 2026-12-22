@@ -457,11 +457,24 @@ bool RoomApiHelpPanel::urlAllowed(const QUrl &url) const
     if (path.isEmpty()) {
         return true; // fragment-only
     }
+    const QString abs = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    const QString cmlHelp = RoomApiDocIndex::resolveCmlHelpFile();
+    if (!cmlHelp.isEmpty()) {
+        const QString cmlAbs = QDir::cleanPath(QFileInfo(cmlHelp).absoluteFilePath());
+#if defined(Q_OS_WIN)
+        if (abs.compare(cmlAbs, Qt::CaseInsensitive) == 0) {
+            return true;
+        }
+#else
+        if (abs == cmlAbs) {
+            return true;
+        }
+#endif
+    }
     if (m_index.docsRoot().isEmpty()) {
         return false;
     }
     const QString root = QDir::cleanPath(QFileInfo(m_index.docsRoot()).absoluteFilePath());
-    const QString abs = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 #if defined(Q_OS_WIN)
     return abs.compare(root, Qt::CaseInsensitive) == 0
            || abs.startsWith(root + QLatin1Char('/'), Qt::CaseInsensitive)

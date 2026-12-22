@@ -306,6 +306,7 @@ private slots:
     void                                on_actionRoom_API_Help_triggered();
     void                                refreshSnapshot();
     void                                runPythonCommand();
+    void                                setPythonCommandLineBusy(bool busy);
     void                                showRoomApiHelpForSymbol(const QString &symbol = QString());
     void                                ensureRoomApiHelpPanel(bool show);
     QString                             helpSymbolFromContext() const;
@@ -364,7 +365,8 @@ private:
     QString                             pythonDotReceiver(int prefixStart) const;
     QStringList                         pythonCompletionSource(bool afterDot, const QString &receiver) const;
     void                                notePythonBindings(const QString &code);
-    void                                triggerPythonCompletion(bool requestLive = true);
+    void                                triggerPythonCompletion(bool requestLive = true,
+                                                                bool explicitRequest = false);
     void                                insertPythonCompletion(const QString &completion);
     bool                                acceptPythonCompleter();
     void                                movePythonCompleter(int delta);
@@ -769,6 +771,7 @@ private:
     QHash<QString, QString>             m_pythonVarTypes;                 /*!< Inferred / live type name per binding (db→Database). */
     QHash<QString, QStringList>         m_pythonLiveAttrs;                /*!< Last ``dir(name)`` from the REPL. */
     bool                                m_pythonAwaitingCompletions = false; /*!< Silent @@COMPLETE@@ in flight. */
+    bool                                m_pythonClearCommandOnFinish = false; /*!< Clear the editor when the running command ends. */
     QString                             m_pythonCompletionReceiver;       /*!< Receiver last queried for live attrs. */
     QStringList                         m_pythonHistory;                  /*!< Command Line history (newest at end). */
     int                                 m_pythonHistoryIndex = -1;        /*!< Browse index; -1 = editing a new/draft line. */
