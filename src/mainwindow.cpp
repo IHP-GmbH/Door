@@ -3772,7 +3772,10 @@ void MainWindow::on_listCategories_itemClicked(QTreeWidgetItem *item)
 
     m_itemText = item->text(0);
 
-    const QString categoryName = getCurrentCategoryName();
+    QString categoryName = item->data(0, RoleCellName).toString().trimmed();
+    if(categoryName.isEmpty()) {
+        categoryName = item->text(0);
+    }
     QString libName = item->data(0, RoleLibraryName).toString().trimmed();
     if(libName.isEmpty()) {
         libName = getCurrentLibraryName();
