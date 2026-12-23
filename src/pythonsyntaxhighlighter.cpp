@@ -46,7 +46,7 @@ PythonSyntaxHighlighter::PythonSyntaxHighlighter(QTextDocument *parent, bool pro
         QStringLiteral("\\bpaste_library\\b"), QStringLiteral("\\bpaste_cell\\b"), QStringLiteral("\\bpaste_view\\b"),
         QStringLiteral("\\bdelete_library\\b"), QStringLiteral("\\bdelete_cell\\b"), QStringLiteral("\\bdelete_view\\b"),
         QStringLiteral("\\brename_library\\b"), QStringLiteral("\\bcreate_library\\b"), QStringLiteral("\\bcreate_cell\\b"),
-        QStringLiteral("\\bcreate_view\\b"), QStringLiteral("\\bprint\\b"), QStringLiteral("\\blen\\b"),
+        QStringLiteral("\\bcreate_view\\b"), QStringLiteral("\\breplay\\b"), QStringLiteral("\\bprint\\b"), QStringLiteral("\\blen\\b"),
         QStringLiteral("\\brange\\b"), QStringLiteral("\\blist\\b"), QStringLiteral("\\bdict\\b"),
         QStringLiteral("\\bstr\\b"), QStringLiteral("\\bint\\b"), QStringLiteral("\\bfloat\\b"),
         QStringLiteral("\\btype\\b"), QStringLiteral("\\bisinstance\\b"), QStringLiteral("\\bhasattr\\b"),

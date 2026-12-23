@@ -1,17 +1,22 @@
 #include "mainwindow.h"
 #include "property.h"
+#include "python_console.h"
 #include "sessionlog.h"
 #include "ui_mainwindow.h"
 
 #include "room/room_path_utils.h"
 
 #include <QDir>
+#include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QListWidget>
 #include <QListWidgetItem>
+#include <QRegularExpression>
+#include <QSet>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 
@@ -118,7 +123,19 @@ bool MainWindow::lmSelect(const QString &library,
     if (!cell.isEmpty()) {
         QList<QListWidgetItem *> cells = m_ui->listGroups->findItems(cell, Qt::MatchExactly);
         if (cells.isEmpty()) {
-            return lmFail(errorOut, tr("Cell '%1' is not in library '%2'.").arg(cell, library));
+            QString cellDir = resolveCellDirectory(library, cell);
+            if (cellDir.isEmpty() || !QFileInfo(cellDir).isDir()) {
+                const QString libRoot = getLibraryPath(library);
+                if (!libRoot.isEmpty()) {
+                    cellDir = QDir::toNativeSeparators(QDir(libRoot).filePath(cell));
+                }
+            }
+            if (!QFileInfo(cellDir).isDir()) {
+                return lmFail(errorOut, tr("Cell '%1' is not in library '%2'.").arg(cell, library));
+            }
+            m_ui->listGroups->addItem(cell);
+            m_ui->listGroups->sortItems();
+            cells = m_ui->listGroups->findItems(cell, Qt::MatchExactly);
         }
         m_ui->listGroups->setCurrentItem(cells.first());
         loadViews(library, cell);
@@ -708,4 +725,332 @@ bool MainWindow::lmCreateView(const QString &library,
         return lmFail(errorOut, tr("Failed to create view '%1'.").arg(view));
     }
     return true;
+}
+
+namespace {
+
+bool commandLooksComplete(const QString &text)
+{
+    int depth = 0;
+    QChar quote;
+    bool escape = false;
+    for (const QChar ch : text) {
+        if (!quote.isNull()) {
+            if (escape) {
+                escape = false;
+            } else if (ch == QLatin1Char('\\')) {
+                escape = true;
+            } else if (ch == quote) {
+                quote = QChar();
+            }
+            continue;
+        }
+        if (ch == QLatin1Char('\'') || ch == QLatin1Char('"')) {
+            quote = ch;
+        } else if (ch == QLatin1Char('(') || ch == QLatin1Char('[') || ch == QLatin1Char('{')) {
+            ++depth;
+        } else if (ch == QLatin1Char(')') || ch == QLatin1Char(']') || ch == QLatin1Char('}')) {
+            --depth;
+        }
+    }
+    const QString trimmed = text.trimmed();
+    return quote.isNull() && depth <= 0 && !trimmed.endsWith(QLatin1Char('\\'))
+        && !trimmed.endsWith(QLatin1Char(':'));
+}
+
+QStringList sessionLogCommands(const QString &text)
+{
+    QStringList commands;
+    QString buffer;
+    const QStringList lines = text.split(QLatin1Char('\n'));
+    for (QString line : lines) {
+        if (line.endsWith(QLatin1Char('\r'))) {
+            line.chop(1);
+        }
+        if (!line.startsWith(QLatin1String("\\i "))) {
+            if (!buffer.isEmpty()) {
+                commands << buffer;
+                buffer.clear();
+            }
+            continue;
+        }
+        const QString piece = line.mid(3);
+        if (buffer.isEmpty()) {
+            buffer = piece;
+        } else {
+            buffer += QLatin1Char('\n') + piece;
+        }
+        if (commandLooksComplete(buffer)) {
+            commands << buffer;
+            buffer.clear();
+        }
+    }
+    if (!buffer.isEmpty()) {
+        commands << buffer;
+    }
+    return commands;
+}
+
+QStringList splitPythonArgs(const QString &argText, QString *errorOut)
+{
+    QStringList args;
+    QString current;
+    QChar quote;
+    bool escape = false;
+    int depth = 0;
+    for (int i = 0; i < argText.size(); ++i) {
+        const QChar ch = argText.at(i);
+        if (!quote.isNull()) {
+            current += ch;
+            if (escape) {
+                escape = false;
+            } else if (ch == QLatin1Char('\\')) {
+                escape = true;
+            } else if (ch == quote) {
+                quote = QChar();
+            }
+            continue;
+        }
+        if (ch == QLatin1Char('\'') || ch == QLatin1Char('"')) {
+            quote = ch;
+            current += ch;
+        } else if (ch == QLatin1Char('(') || ch == QLatin1Char('[') || ch == QLatin1Char('{')) {
+            ++depth;
+            current += ch;
+        } else if (ch == QLatin1Char(')') || ch == QLatin1Char(']') || ch == QLatin1Char('}')) {
+            --depth;
+            current += ch;
+        } else if (ch == QLatin1Char(',') && depth == 0) {
+            args << current.trimmed();
+            current.clear();
+        } else {
+            current += ch;
+        }
+    }
+    if (!quote.isNull() || depth != 0) {
+        if (errorOut) {
+            *errorOut = QStringLiteral("Unbalanced arguments in replay command.");
+        }
+        return {};
+    }
+    if (!current.trimmed().isEmpty() || !args.isEmpty()) {
+        args << current.trimmed();
+    }
+    return args;
+}
+
+QString unquotePython(const QString &token, bool *ok)
+{
+    const QString text = token.trimmed();
+    if (text.size() >= 2
+        && ((text.startsWith(QLatin1Char('\'')) && text.endsWith(QLatin1Char('\'')))
+            || (text.startsWith(QLatin1Char('"')) && text.endsWith(QLatin1Char('"'))))) {
+        QString inner = text.mid(1, text.size() - 2);
+        inner.replace(QStringLiteral("\\'"), QStringLiteral("'"));
+        inner.replace(QStringLiteral("\\\""), QStringLiteral("\""));
+        inner.replace(QStringLiteral("\\n"), QStringLiteral("\n"));
+        inner.replace(QStringLiteral("\\\\"), QStringLiteral("\\"));
+        if (ok) {
+            *ok = true;
+        }
+        return inner;
+    }
+    if (ok) {
+        *ok = false;
+    }
+    return text;
+}
+
+bool pythonFlag(const QString &token, bool *ok)
+{
+    const QString text = token.trimmed();
+    if (text == QLatin1String("True") || text == QLatin1String("true") || text == QLatin1String("1")) {
+        if (ok) {
+            *ok = true;
+        }
+        return true;
+    }
+    if (text == QLatin1String("False") || text == QLatin1String("false") || text == QLatin1String("0")) {
+        if (ok) {
+            *ok = true;
+        }
+        return false;
+    }
+    if (ok) {
+        *ok = false;
+    }
+    return false;
+}
+
+bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *errorOut)
+{
+    static const QRegularExpression callRe(
+        QStringLiteral("^([A-Za-z_][A-Za-z0-9_]*)\\s*\\((.*)\\)\\s*$"),
+        QRegularExpression::DotMatchesEverythingOption);
+    const QRegularExpressionMatch match = callRe.match(command.trimmed());
+    if (!match.hasMatch()) {
+        return false;
+    }
+    const QString name = match.captured(1);
+    static const QSet<QString> known = {
+        QStringLiteral("select"), QStringLiteral("copy_library"), QStringLiteral("copy_cell"),
+        QStringLiteral("copy_view"), QStringLiteral("paste_library"), QStringLiteral("paste_cell"),
+        QStringLiteral("paste_view"), QStringLiteral("delete_library"), QStringLiteral("delete_cell"),
+        QStringLiteral("delete_view"), QStringLiteral("rename_library"), QStringLiteral("create_library"),
+        QStringLiteral("create_cell"), QStringLiteral("create_view")
+    };
+    if (!known.contains(name)) {
+        return false;
+    }
+
+    QString splitError;
+    const QStringList args = splitPythonArgs(match.captured(2), &splitError);
+    if (!splitError.isEmpty()) {
+        if (errorOut) {
+            *errorOut = splitError;
+        }
+        return false;
+    }
+
+    auto textArg = [&](int index) -> QString {
+        if (index >= args.size() || args.at(index).isEmpty()) {
+            return QString();
+        }
+        bool ok = false;
+        const QString value = unquotePython(args.at(index), &ok);
+        return ok ? value : args.at(index).trimmed();
+    };
+    auto flagArg = [&](int index, bool fallback) -> bool {
+        if (index >= args.size() || args.at(index).isEmpty()) {
+            return fallback;
+        }
+        bool ok = false;
+        const bool value = pythonFlag(args.at(index), &ok);
+        return ok ? value : fallback;
+    };
+
+    QJsonObject cmd;
+    cmd.insert(QStringLiteral("cmd"), name);
+    if (name == QLatin1String("select")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell"), textArg(1));
+        cmd.insert(QStringLiteral("view"), textArg(2));
+    } else if (name == QLatin1String("copy_library") || name == QLatin1String("delete_library")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        if (name == QLatin1String("delete_library")) {
+            cmd.insert(QStringLiteral("delete_files"), flagArg(1, true));
+        }
+    } else if (name == QLatin1String("copy_cell") || name == QLatin1String("create_cell")
+               || name == QLatin1String("delete_cell")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell"), textArg(1));
+        if (name == QLatin1String("delete_cell")) {
+            cmd.insert(QStringLiteral("delete_files"), flagArg(2, true));
+        }
+    } else if (name == QLatin1String("copy_view") || name == QLatin1String("create_view")
+               || name == QLatin1String("delete_view")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell"), textArg(1));
+        cmd.insert(QStringLiteral("view"), textArg(2));
+        if (name == QLatin1String("delete_view")) {
+            cmd.insert(QStringLiteral("delete_files"), flagArg(3, true));
+        }
+    } else if (name == QLatin1String("paste_library") || name == QLatin1String("rename_library")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("new_name"), textArg(1));
+    } else if (name == QLatin1String("paste_cell")) {
+        cmd.insert(QStringLiteral("cell"), textArg(0));
+        cmd.insert(QStringLiteral("dest_library"), textArg(1));
+        cmd.insert(QStringLiteral("replace"), flagArg(2, false));
+    } else if (name == QLatin1String("paste_view")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell"), textArg(1));
+        cmd.insert(QStringLiteral("replace"), flagArg(2, false));
+    } else if (name == QLatin1String("create_library")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("path"), textArg(1));
+    }
+    if (cmdOut) {
+        *cmdOut = cmd;
+    }
+    return true;
+}
+
+} // namespace
+
+bool MainWindow::replaySessionLog(const QString &path, QString *errorOut)
+{
+    if (m_replayingSessionLog) {
+        return lmFail(errorOut, tr("replay() is already running."));
+    }
+    const QString absPath = QFileInfo(path).absoluteFilePath();
+    QFile file(absPath);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return lmFail(errorOut, tr("Cannot read log file:\n%1").arg(absPath));
+    }
+    const QStringList commands = sessionLogCommands(QString::fromUtf8(file.readAll()));
+    file.close();
+
+    m_replayingSessionLog = true;
+    info(tr("Replaying %1").arg(QDir::fromNativeSeparators(absPath)), false);
+    bool ok = true;
+    for (const QString &command : commands) {
+        const QString trimmed = command.trimmed();
+        if (trimmed.isEmpty() || trimmed.startsWith(QLatin1String("replay("))) {
+            continue;
+        }
+
+        bool commandOk = false;
+        QString commandError;
+        if (m_pythonConsole && m_pythonConsole->isRunning()) {
+            echoPythonCode(trimmed);
+            bool finishedOk = false;
+            bool gotFinished = false;
+            QEventLoop loop;
+            QTimer timeout;
+            timeout.setSingleShot(true);
+            const QMetaObject::Connection finishedConn = QObject::connect(
+                m_pythonConsole, &PythonConsole::commandFinished, &loop,
+                [&](bool finished) {
+                    finishedOk = finished;
+                    gotFinished = true;
+                    loop.quit();
+                });
+            QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+            timeout.start(60000);
+            m_pythonConsole->execute(trimmed);
+            loop.exec();
+            QObject::disconnect(finishedConn);
+            commandOk = gotFinished && finishedOk;
+            if (!commandOk) {
+                commandError = gotFinished ? tr("Replay stopped on error.")
+                                           : tr("Replay timed out.");
+            }
+        } else {
+            QJsonObject cmd;
+            if (!parseLmReplayCommand(trimmed, &cmd, &commandError)) {
+                if (commandError.isEmpty()) {
+                    commandError = tr("Replay needs the Command Line for: %1").arg(trimmed);
+                }
+                commandOk = false;
+            } else {
+                logLmCommand(trimmed);
+                commandOk = executeLmCommand(cmd, &commandError);
+            }
+        }
+
+        if (!commandOk) {
+            ok = false;
+            if (errorOut) {
+                *errorOut = commandError;
+            }
+            error(tr("Replay stopped: %1").arg(commandError.isEmpty() ? trimmed : commandError), false);
+            break;
+        }
+    }
+    m_replayingSessionLog = false;
+    if (ok) {
+        info(tr("Replay finished."), false);
+    }
+    return ok;
 }

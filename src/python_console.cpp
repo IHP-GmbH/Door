@@ -100,6 +100,10 @@ def create_cell(library, cell):
 def create_view(library, cell, view):
     return _lm_call("create_view", library=str(library), cell=str(cell), view=str(view))
 
+def replay(path):
+    abs_path = os.path.abspath(os.path.expanduser(str(path)))
+    return _lm_call("replay", path=abs_path)
+
 def get_path():
     _emit("get_path")
     line = sys.stdin.readline()
@@ -128,6 +132,7 @@ g["rename_library"] = rename_library
 g["create_library"] = create_library
 g["create_cell"] = create_cell
 g["create_view"] = create_view
+g["replay"] = replay
 sys.stdout.flush(); sys.stderr.flush()
 while True:
     header = sys.stdin.readline()

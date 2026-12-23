@@ -14,6 +14,7 @@
 #include <QAbstractButton>
 #include <QDialogButtonBox>
 #include <QPushButton>
+#include <QDir>
 #include <QDirIterator>
 #include <QInputDialog>
 #include <QTemporaryFile>
@@ -6078,7 +6079,7 @@ void MainWindow::refreshPythonCompleter()
         QStringLiteral("paste_library"), QStringLiteral("paste_cell"), QStringLiteral("paste_view"),
         QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
         QStringLiteral("rename_library"), QStringLiteral("create_library"), QStringLiteral("create_cell"),
-        QStringLiteral("create_view"), QStringLiteral("import"), QStringLiteral("from"),
+        QStringLiteral("create_view"), QStringLiteral("replay"), QStringLiteral("import"), QStringLiteral("from"),
         QStringLiteral("print"), QStringLiteral("True"), QStringLiteral("False"),
         QStringLiteral("None"), QStringLiteral("with"), QStringLiteral("as"),
         QStringLiteral("for"), QStringLiteral("in"), QStringLiteral("if"),
@@ -6229,7 +6230,7 @@ QStringList MainWindow::pythonCompletionSource(bool afterDot, const QString &rec
             QStringLiteral("paste_library"), QStringLiteral("paste_cell"), QStringLiteral("paste_view"),
             QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
             QStringLiteral("rename_library"), QStringLiteral("create_library"), QStringLiteral("create_cell"),
-            QStringLiteral("create_view"), QStringLiteral("print"),
+            QStringLiteral("create_view"), QStringLiteral("replay"), QStringLiteral("print"),
             QStringLiteral("True"), QStringLiteral("False"), QStringLiteral("None"),
             QStringLiteral("import"), QStringLiteral("from"), QStringLiteral("with"),
             QStringLiteral("as"), QStringLiteral("for"), QStringLiteral("in"),
@@ -6584,6 +6585,13 @@ void MainWindow::onPythonCommandFinished(bool)
     }
     setPythonCommandLineBusy(false);
     m_ui->editPythonCommand->setFocus(Qt::OtherFocusReason);
+
+    if (!m_pendingReplayPath.isEmpty() && !m_replayingSessionLog) {
+        const QString path = m_pendingReplayPath;
+        m_pendingReplayPath.clear();
+        QString replayError;
+        replaySessionLog(path, &replayError);
+    }
 }
 
 void MainWindow::onPythonLibmanCommand(const QJsonObject &cmd)
@@ -6623,6 +6631,27 @@ void MainWindow::onPythonLibmanCommand(const QJsonObject &cmd)
 
     const QString lib = cmd.value(QStringLiteral("library")).toString().trimmed();
     const QString path = cmd.value(QStringLiteral("path")).toString().trimmed();
+    if (op == QLatin1String("replay")) {
+        const QString replayPath = cmd.value(QStringLiteral("path")).toString().trimmed();
+        QString replayError;
+        if (m_replayingSessionLog) {
+            replayError = tr("replay() is already running.");
+        } else if (replayPath.isEmpty() || !QFileInfo(replayPath).isFile()) {
+            replayError = tr("replay() needs an existing log file.");
+        } else {
+            m_pendingReplayPath = QFileInfo(replayPath).absoluteFilePath();
+        }
+        if (m_pythonConsole) {
+            m_pythonConsole->replyLine(replayError.isEmpty()
+                                           ? QStringLiteral("OK")
+                                           : QStringLiteral("ERROR: %1").arg(replayError));
+        }
+        if (!replayError.isEmpty()) {
+            error(replayError, false);
+        }
+        return;
+    }
+
     if (op == QLatin1String("define") || op == QLatin1String("undefine")) {
         if(op.isEmpty() || lib.isEmpty() || path.isEmpty()) {
             error(tr("CML command missing cmd/library/path."), false);
@@ -7375,6 +7404,22 @@ void MainWindow::on_actionGroup_triggered()
     addNewGroup();
 }
 
+void MainWindow::on_actionReplayLog_triggered()
+{
+    const QString startDir = SessionLog::instance().filePath().isEmpty()
+                                 ? m_runDirectory
+                                 : QFileInfo(SessionLog::instance().filePath()).absolutePath();
+    const QString path = QFileDialog::getOpenFileName(this,
+                                                      tr("Replay Log"),
+                                                      startDir,
+                                                      tr("Door log (door.log *.log);;All files (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QString replayError;
+    replaySessionLog(path, &replayError);
+}
+
 /*!*******************************************************************************************************************
  * \brief Triggers execution of NewView dialog window.
  **********************************************************************************************************************/
@@ -8028,7 +8073,22 @@ bool MainWindow::renameLibraryInternal(const QString &oldName,
         if(QFileInfo::exists(newLibPath)) {
             return fail(tr("Directory '%1' already exists.").arg(newLibPath));
         }
+        // Windows refuses to rename a directory while QFileSystemWatcher holds it.
+        if(m_coreLockWatcher) {
+            const QString oldPrefix = QDir::fromNativeSeparators(QFileInfo(oldLibPath).absoluteFilePath());
+            const QStringList watched = m_coreLockWatcher->directories() + m_coreLockWatcher->files();
+            for(const QString &watchedPath : watched) {
+                const QString normalized = QDir::fromNativeSeparators(QFileInfo(watchedPath).absoluteFilePath());
+                if(normalized.compare(oldPrefix, Qt::CaseInsensitive) == 0
+                   || normalized.startsWith(oldPrefix + QLatin1Char('/'), Qt::CaseInsensitive)) {
+                    m_coreLockWatcher->removePath(watchedPath);
+                    m_coreLockWatchedDirs.remove(normalizedWatchPath(watchedPath));
+                    m_coreLockWatchedFiles.remove(normalizedWatchPath(watchedPath));
+                }
+            }
+        }
         if(!QDir().rename(oldLibPath, newLibPath)) {
+            syncCoreLockWatches();
             return fail(tr("Failed to rename folder:\n%1\nto\n%2")
                             .arg(oldLibPath, newLibPath));
         }
@@ -8119,6 +8179,7 @@ bool MainWindow::renameLibraryInternal(const QString &oldName,
         setStateChanged();
     }
 
+    syncCoreLockWatches();
     return true;
 }
 

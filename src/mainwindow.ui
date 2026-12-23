@@ -369,6 +369,7 @@
     <addaction name="actionEditProject"/>
     <addaction name="actionImport"/>
     <addaction name="actionExport"/>
+    <addaction name="actionReplayLog"/>
     <addaction name="separator"/>
     <addaction name="menuRecent_Projects"/>
     <addaction name="actionOpenMostRecent"/>
@@ -530,6 +531,14 @@
   <action name="actionRecent5">
    <property name="text">
     <string>actionRecent5</string>
+   </property>
+  </action>
+  <action name="actionReplayLog">
+   <property name="text">
+    <string>Replay Log...</string>
+   </property>
+   <property name="toolTip">
+    <string>Replay command lines from a door.log file</string>
    </property>
   </action>
   <action name="actionOpen">

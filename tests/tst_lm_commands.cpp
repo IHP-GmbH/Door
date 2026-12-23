@@ -12,6 +12,7 @@
 #include <QJsonObject>
 #include <QListWidget>
 #include <QTemporaryDir>
+#include <QTextStream>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QtTest/QtTest>
@@ -206,4 +207,72 @@ void LmCommandsTest::lockedLibraryRejectsPaste()
     QString error;
     QVERIFY(!MainWindowTestHooks::executeLmCommand(w.get(), cmd, &error));
     QVERIFY(!error.isEmpty());
+}
+
+void LmCommandsTest::replayRunsSelectCopyAndRename()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("replaylib"));
+    const QString logPath = QDir(temp.dir->path()).filePath(QStringLiteral("scenario.log"));
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Text));
+    QTextStream out(&log);
+    out << "\\o [INFO] ignored\n";
+    out << "\\i create_library('replaylib', " << SessionLog::pyQuote(libDir) << ")\n";
+    out << "\\i create_cell('replaylib', 'inv')\n";
+    out << "\\e [ERROR] ignored\n";
+    out << "\\i select('replaylib', 'inv')\n";
+    out << "\\i copy_cell('replaylib', 'inv')\n";
+    out << "\\i rename_library('replaylib', 'replaylib2')\n";
+    out << "\\i replay(" << SessionLog::pyQuote(logPath) << ")\n";
+    log.close();
+
+    QString replayError;
+    QVERIFY2(MainWindowTestHooks::replaySessionLog(w.get(), logPath, &replayError), qPrintable(replayError));
+
+    QTreeWidget *treeLibs = w->findChild<QTreeWidget *>("treeLibs");
+    QVERIFY(treeLibs);
+    bool found = false;
+    for (int i = 0; i < treeLibs->topLevelItemCount(); ++i) {
+        if (treeLibs->topLevelItem(i) && treeLibs->topLevelItem(i)->text(0) == QLatin1String("replaylib2")) {
+            found = true;
+            break;
+        }
+    }
+    QVERIFY(found);
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv"))).isDir()
+            || QFileInfo(QDir(temp.dir->path()).filePath(QStringLiteral("replaylib2/inv"))).isDir());
+}
+
+void LmCommandsTest::replayStopsOnFirstError()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString logPath = QDir(temp.dir->path()).filePath(QStringLiteral("fail.log"));
+    QFile log(logPath);
+    QVERIFY(log.open(QIODevice::WriteOnly | QIODevice::Text));
+    QTextStream out(&log);
+    out << "\\i select('ihp_sg13g2', 'Test')\n";
+    out << "\\i rename_library('missing_lib', 'other')\n";
+    out << "\\i create_library('should_not_exist', "
+        << SessionLog::pyQuote(QDir(temp.dir->path()).filePath(QStringLiteral("should_not_exist"))) << ")\n";
+    log.close();
+
+    QString replayError;
+    QVERIFY(!MainWindowTestHooks::replaySessionLog(w.get(), logPath, &replayError));
+    QVERIFY(!replayError.isEmpty());
+    QVERIFY(!QFileInfo(QDir(temp.dir->path()).filePath(QStringLiteral("should_not_exist"))).exists());
 }

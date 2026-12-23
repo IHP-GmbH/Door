@@ -192,6 +192,11 @@ public:
         return w->executeLmCommand(cmd, errorOut);
     }
 
+    static bool replaySessionLog(MainWindow *w, const QString &path, QString *errorOut)
+    {
+        return w->replaySessionLog(path, errorOut);
+    }
+
     static void pasteSelectedData(MainWindow *w)
     {
         w->pasteSelectedData();

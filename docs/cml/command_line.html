@@ -29,6 +29,7 @@
     <li><a href="#delete"><code>delete_library</code> / <code>delete_cell</code> / <code>delete_view</code></a> — remove from the project</li>
     <li><a href="#rename_library"><code>rename_library(library, new_name)</code></a> — rename a library</li>
     <li><a href="#create"><code>create_library</code> / <code>create_cell</code> / <code>create_view</code></a> — create library objects</li>
+    <li><a href="#replay"><code>replay(path)</code></a> — replay command lines from a door.log file</li>
   </ul>
 
   <h2 id="get_path"><span class="sig">get_path()</span></h2>
@@ -88,5 +89,9 @@ delete_library("scratch")</pre>
   <pre>create_library("work", r"C:/chips/work")
 create_cell("work", "inv")
 create_view("work", "inv", "layout")</pre>
+
+  <h2 id="replay"><span class="sig">replay(path)</span></h2>
+  <p>Replays the <code>\i</code> command lines from a <code>door.log</code> file. Output and error lines are skipped. Replay stops on the first error. The log that Door is writing is snapshotted first, so newly written lines are not executed again. The same action is <strong>File → Replay Log...</strong>.</p>
+  <pre>replay(r"C:/chips/work/door.log")</pre>
 </body>
 </html>

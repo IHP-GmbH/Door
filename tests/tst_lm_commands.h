@@ -12,6 +12,8 @@ private slots:
     void menuCopyCellAndCommandShareOneLogLine();
     void executeLmCommandCopiesCellWithoutSecondLog();
     void lockedLibraryRejectsPaste();
+    void replayRunsSelectCopyAndRename();
+    void replayStopsOnFirstError();
 };
 
 #endif // TST_LM_COMMANDS_H

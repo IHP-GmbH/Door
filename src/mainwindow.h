@@ -256,6 +256,8 @@ private slots:
                                                      const QString &cell,
                                                      const QString &view,
                                                      QString *errorOut);
+    /*! Replay \i command lines from a door.log snapshot. Stops on the first error. */
+    bool                                replaySessionLog(const QString &path, QString *errorOut);
 
     void                                on_viewItemExpanded(QTreeWidgetItem *item);
     void                                renameSelectedLibrary();
@@ -372,6 +374,7 @@ private slots:
     void                                on_actionEditProject_triggered();
     void                                on_actionImport_triggered();
     void                                on_actionExport_triggered();
+    void                                on_actionReplayLog_triggered();
     void                                on_actionClear_Recent_File_Stack_triggered();
 
     void                                on_treeLibs_itemClicked(QTreeWidgetItem *item, int column);
@@ -778,6 +781,8 @@ private:
     QStringList                         m_copyData;                        /*!< Copy buffer: [name, path, ...] depending on COPY_STATE. */
     COPY_STATE                          m_currentCopyState     = NONE;     /*!< Current copy state (project/group/view). */
     bool                                m_lmCommandFromConsole = false;    /*!< True while a Command Line LM call is running. */
+    bool                                m_replayingSessionLog = false;     /*!< True while replay is executing a log snapshot. */
+    QString                             m_pendingReplayPath;               /*!< Log path scheduled by replay() after the current command. */
 
     XorSelection                        m_xorFirst;                        /*!< First layout picked for XOR comparison. */
 
