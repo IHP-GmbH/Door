@@ -27,6 +27,7 @@
 #include "database.h"
 #include "instance.h"
 #include "lib.h"
+#include "room_json_io.h"
 #include "transform.h"
 #endif
 
@@ -136,6 +137,40 @@ bool writeRoomView(const QString &path,
         }
         db.saveToFile(path.toStdString(), view);
         return QFileInfo::exists(path);
+    } catch (const std::exception &) {
+        return false;
+    }
+#endif
+}
+
+bool writeJsonRoomView(const QString &path,
+                       const QString &cellName,
+                       const QString &viewName,
+                       const QString &instanceCell = QString())
+{
+#ifdef LIBMAN_NO_ROOM
+    Q_UNUSED(path);
+    Q_UNUSED(cellName);
+    Q_UNUSED(viewName);
+    Q_UNUSED(instanceCell);
+    return false;
+#else
+    room::ViewType view = room::ViewType::Schematic;
+    if (viewName == QLatin1String("symbol")) {
+        view = room::ViewType::Symbol;
+    }
+    try {
+        room::Database db;
+        db.setFileView(view);
+        room::Cell &cell = db.lib().getOrCreateCell(cellName.toStdString());
+        room::CellContent &content = cell.getOrCreateContent(view, 1000.0);
+        if (!instanceCell.isEmpty()) {
+            content.block().instances().push_back(
+                room::Instance(instanceCell.toStdString(), room::Transform()));
+        }
+        const room::RoomJsonIo::Result saved =
+            room::RoomJsonIo::exportToFile(db, cellName.toStdString(), view, path.toStdString());
+        return saved.ok && QFileInfo::exists(path) && room::RoomJsonIo::isJsonRoom(path.toStdString());
     } catch (const std::exception &) {
         return false;
     }
@@ -731,6 +766,47 @@ void LmCommandsTest::hierarchyWalkWaferDoesNotHang()
     QVERIFY(match.hasMatch());
     QVERIFY(match.captured(1).toInt() > 1000);
     QVERIFY(messages.contains(QStringLiteral("more cell(s)")));
+#endif
+}
+
+void LmCommandsTest::hierarchyWalkReadsJsonRoomSchematic()
+{
+#ifdef LIBMAN_NO_ROOM
+    QSKIP("ROOM hierarchy sniff is required");
+#else
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("jsonhier"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("jsonhier"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    QVERIFY(QDir().mkpath(QDir(libDir).filePath(QStringLiteral("top"))));
+    QVERIFY(QDir().mkpath(QDir(libDir).filePath(QStringLiteral("inv"))));
+    QVERIFY(writeJsonRoomView(QDir(libDir).filePath(QStringLiteral("inv/inv.schematic.room")),
+                              QStringLiteral("inv"), QStringLiteral("schematic")));
+    QVERIFY(writeJsonRoomView(QDir(libDir).filePath(QStringLiteral("top/top.schematic.room")),
+                              QStringLiteral("top"), QStringLiteral("schematic"), QStringLiteral("inv")));
+
+    QJsonObject walk;
+    walk.insert(QStringLiteral("cmd"), QStringLiteral("hierarchy_walk"));
+    walk.insert(QStringLiteral("library"), QStringLiteral("jsonhier"));
+    walk.insert(QStringLiteral("cell"), QStringLiteral("top"));
+    walk.insert(QStringLiteral("view"), QStringLiteral("schematic"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), walk, &error), qPrintable(error));
+
+    const QString messages = MainWindowTestHooks::messagesText(w.get());
+    QVERIFY(messages.contains(QStringLiteral("jsonhier/top/schematic")));
+    QVERIFY(messages.contains(QStringLiteral("jsonhier/inv/schematic")));
 #endif
 }
 

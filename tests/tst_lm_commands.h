@@ -21,6 +21,7 @@ private slots:
     void categoryMembershipPersistsAcrossReload();
     void hierarchyWalkListsMastersAndSkipped();
     void hierarchyWalkWaferDoesNotHang();
+    void hierarchyWalkReadsJsonRoomSchematic();
     void copyWizardHierarchicalCopiesChildren();
     void changeReferencesRetargetsRoomInstances();
     void combinedLibraryGroupPersistsAndShowsCells();

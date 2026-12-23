@@ -43,6 +43,7 @@
 #include "database.h"
 #include "instance.h"
 #include "lib.h"
+#include "room_json_io.h"
 #endif
 
 namespace {
@@ -573,7 +574,8 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
 
         QMap<QString, QStringList> childrenByCell = hier.children;
         const qint64 roomBytes = QFileInfo(roomPath).size();
-        if (childrenByCell.isEmpty() && roomBytes > 0 && roomBytes < 8 * 1024 * 1024) {
+        if (childrenByCell.isEmpty() && roomBytes > 0 && roomBytes < 8 * 1024 * 1024
+            && !room::RoomJsonIo::isJsonRoom(roomPath.toStdString())) {
             try {
                 const room::Database db = room::Database::loadFromFile(roomPath.toStdString());
                 QSet<QString> rootSet = QSet<QString>::fromList(roots);

@@ -62,7 +62,8 @@ bool RoomCellReader::readHierarchy(CoreHierarchy &out)
     try {
         const QString lower = m_fileName.toLower();
         const bool likelyJson = lower.endsWith(QLatin1String(".json"))
-            || QFileInfo(m_fileName).suffix().compare(QLatin1String("json"), Qt::CaseInsensitive) == 0;
+            || QFileInfo(m_fileName).suffix().compare(QLatin1String("json"), Qt::CaseInsensitive) == 0
+            || room::RoomJsonIo::isJsonRoom(m_fileName.toStdString());
 
         // Binary .room: sniff Cap'n Proto names/index only (no geometry decode).
         if (!likelyJson) {
@@ -103,12 +104,25 @@ bool RoomCellReader::readHierarchy(CoreHierarchy &out)
         }
         room::Lib &lib = db.lib();
 
-        const room::ViewType fileView = db.fileView();
-        if (fileView == room::ViewType::Layout) {
-            lib.refreshIndex(fileView);
-        } else if (!lib.hasIndex()) {
-            lib.refreshIndex(fileView);
+        room::ViewType fileView = db.fileView();
+        if (lower.contains(QLatin1String(".schematic."))) {
+            fileView = room::ViewType::Schematic;
+        } else if (lower.contains(QLatin1String(".symbol."))) {
+            fileView = room::ViewType::Symbol;
+        } else {
+            for (const room::Cell &cell : lib.cells()) {
+                if (cell.findContent(room::ViewType::Schematic) != nullptr) {
+                    fileView = room::ViewType::Schematic;
+                    break;
+                }
+                if (cell.findContent(room::ViewType::Symbol) != nullptr) {
+                    fileView = room::ViewType::Symbol;
+                    break;
+                }
+            }
         }
+        db.setFileView(fileView);
+        lib.refreshIndex(fileView);
 
         const room::LibIndex &idx = lib.index();
 
