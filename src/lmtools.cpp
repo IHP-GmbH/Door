@@ -6,6 +6,7 @@
 
 #include "room/room_path_utils.h"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
@@ -15,6 +16,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QInputDialog>
 #include <QJsonArray>
@@ -70,6 +72,36 @@ QStringList splitNames(const QString &text)
         }
     }
     return names;
+}
+
+void fillNameCombo(QComboBox *box, const QStringList &names, const QString &current, bool editable)
+{
+    if (!box) {
+        return;
+    }
+    const QString keep = current.trimmed();
+    box->blockSignals(true);
+    box->clear();
+    box->setEditable(editable);
+    box->addItems(names);
+    if (!keep.isEmpty()) {
+        const int index = box->findText(keep);
+        if (index >= 0) {
+            box->setCurrentIndex(index);
+        } else if (editable) {
+            box->setEditText(keep);
+        } else if (box->count() > 0) {
+            box->setCurrentIndex(0);
+        }
+    } else if (box->count() > 0 && !editable) {
+        box->setCurrentIndex(0);
+    }
+    box->blockSignals(false);
+}
+
+QString comboText(const QComboBox *box)
+{
+    return box ? box->currentText().trimmed() : QString();
 }
 
 bool matchFilter(const QString &name, const QString &filter)
@@ -420,13 +452,62 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
     QStringList skipped;
     QStringList nonWalkable;
     QStringList unresolved;
+    QSet<QString> keptSet;
+    QSet<QString> skippedSet;
+    QSet<QString> nonWalkableSet;
+    QSet<QString> unresolvedSet;
+#ifndef LIBMAN_NO_ROOM
+    QHash<QString, QStringList> cellsByLibrary;
+    QHash<QString, QString> masterLibraryCache;
+#endif
 
-    auto mark = [](QStringList *out, const QString &line) {
-        if (!out->contains(line)) {
+    auto mark = [](QStringList *out, QSet<QString> *seen, const QString &line) {
+        if (!seen->contains(line)) {
+            seen->insert(line);
             *out << line;
         }
     };
+#ifndef LIBMAN_NO_ROOM
+    auto libraryCells = [&](const QString &libraryName) -> QStringList {
+        if (!cellsByLibrary.contains(libraryName)) {
+            cellsByLibrary.insert(libraryName, discoverCellNamesFromDisk(libraryName));
+        }
+        return cellsByLibrary.value(libraryName);
+    };
+    auto resolveMaster = [&](const QString &fromLibrary, const QString &master) {
+        const QString cacheKey = fromLibrary + QLatin1Char('\n') + master;
+        if (masterLibraryCache.contains(cacheKey)) {
+            return masterLibraryCache.value(cacheKey);
+        }
+        QString resolved;
+        if (libraryCells(fromLibrary).contains(master)
+            || QFileInfo(QDir(getLibraryPath(fromLibrary)).filePath(master)).isDir()) {
+            resolved = fromLibrary;
+        } else {
+            resolved = lmResolveMasterLibrary(fromLibrary, master);
+        }
+        masterLibraryCache.insert(cacheKey, resolved);
+        return resolved;
+    };
+    auto nextViewFor = [&](const QString &masterLib, const QString &master, const QString &currentView) {
+        if (!lmRoomWalkPath(masterLib, master, currentView).isEmpty()) {
+            return currentView;
+        }
+        if (!lmRoomWalkPath(masterLib, master, QStringLiteral("schematic")).isEmpty()) {
+            return QStringLiteral("schematic");
+        }
+        if (!lmRoomWalkPath(masterLib, master, QStringLiteral("layout")).isEmpty()) {
+            return QStringLiteral("layout");
+        }
+        if (!lmRoomWalkPath(masterLib, master, QStringLiteral("symbol")).isEmpty()) {
+            return QStringLiteral("symbol");
+        }
+        return currentView;
+    };
+#endif
 
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    QApplication::processEvents();
     while (!pending.isEmpty()) {
         const Node node = pending.takeFirst();
         const QString key = node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view;
@@ -437,7 +518,7 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
 
         const bool skipLib = skip.contains(node.library) && node.library != library;
         if (skipLib) {
-            mark(&skipped, node.library + QLatin1Char('/') + node.cell
+            mark(&skipped, &skippedSet, node.library + QLatin1Char('/') + node.cell
                                + (pdkMembers.contains(node.library) ? QStringLiteral(" (PDK)") : QString()));
             continue;
         }
@@ -446,53 +527,111 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
         if (roomPath.isEmpty()) {
             const QString native = getViewPath(node.library, node.cell, node.view);
             if (!native.isEmpty() && QFileInfo::exists(native)) {
-                mark(&nonWalkable, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
-                mark(&kept, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
+                mark(&nonWalkable, &nonWalkableSet, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
+                mark(&kept, &keptSet, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
             } else if (node.library == library && node.cell == cell) {
+                QApplication::restoreOverrideCursor();
                 return lmFail(errorOut, tr("No view '%1' for %2/%3.").arg(node.view, node.library, node.cell));
             }
             continue;
         }
 
-        mark(&kept, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
+        mark(&kept, &keptSet, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
 
 #ifdef LIBMAN_NO_ROOM
         Q_UNUSED(roomPath);
 #else
-        try {
-            const room::Database db = room::Database::loadFromFile(roomPath.toStdString());
-            for (const room::Cell &designCell : db.lib().cells()) {
-                for (const room::CellContent &content : designCell.contents()) {
-                    for (const room::Instance &instance : content.block().instances()) {
-                        const QString master = QString::fromStdString(instance.cellName()).trimmed();
-                        if (master.isEmpty()) {
-                            continue;
-                        }
-                        const QString masterLib = lmResolveMasterLibrary(node.library, master);
-                        if (masterLib.isEmpty()) {
-                            mark(&unresolved, master);
-                            continue;
-                        }
-                        QString nextView = node.view;
-                        if (lmRoomWalkPath(masterLib, master, nextView).isEmpty()) {
-                            if (!lmRoomWalkPath(masterLib, master, QStringLiteral("schematic")).isEmpty()) {
-                                nextView = QStringLiteral("schematic");
-                            } else if (!lmRoomWalkPath(masterLib, master, QStringLiteral("layout")).isEmpty()) {
-                                nextView = QStringLiteral("layout");
-                            } else if (!lmRoomWalkPath(masterLib, master, QStringLiteral("symbol")).isEmpty()) {
-                                nextView = QStringLiteral("symbol");
+        RoomCellReader::CoreHierarchy hier;
+        const QString cacheKey = QFileInfo(roomPath).absoluteFilePath();
+        const auto cached = m_coreCache.constFind(cacheKey);
+        if (cached != m_coreCache.cend() && cached.value() && cached.value()->loaded) {
+            hier = cached.value()->hierarchy;
+        } else {
+            RoomCellReader reader(roomPath);
+            if (!reader.readHierarchy(hier)) {
+                QApplication::restoreOverrideCursor();
+                const QString detail = reader.getErrors().join(QLatin1Char('\n'));
+                return lmFail(errorOut, tr("Failed to walk %1: %2")
+                                            .arg(roomPath, detail.isEmpty()
+                                                               ? tr("hierarchy sniff failed")
+                                                               : detail));
+            }
+            auto entry = ensureCoreLoaded(roomPath);
+            entry->hierarchy = hier;
+            entry->loaded = true;
+            entry->errors = reader.getErrors();
+        }
+
+        QStringList roots;
+        if (hier.allCells.contains(node.cell)) {
+            roots << node.cell;
+        } else if (!hier.topCells.isEmpty()) {
+            roots = hier.topCells;
+        } else {
+            roots = hier.allCells.values();
+        }
+
+        QMap<QString, QStringList> childrenByCell = hier.children;
+        const qint64 roomBytes = QFileInfo(roomPath).size();
+        if (childrenByCell.isEmpty() && roomBytes > 0 && roomBytes < 8 * 1024 * 1024) {
+            try {
+                const room::Database db = room::Database::loadFromFile(roomPath.toStdString());
+                QSet<QString> rootSet = QSet<QString>::fromList(roots);
+                for (const room::Cell &designCell : db.lib().cells()) {
+                    const QString designName = QString::fromStdString(designCell.name());
+                    if (!rootSet.contains(designName)) {
+                        continue;
+                    }
+                    QStringList masters;
+                    for (const room::CellContent &content : designCell.contents()) {
+                        for (const room::Instance &instance : content.block().instances()) {
+                            const QString master = QString::fromStdString(instance.cellName()).trimmed();
+                            if (!master.isEmpty() && !masters.contains(master)) {
+                                masters << master;
                             }
                         }
-                        pending.append({masterLib, master, nextView});
                     }
+                    childrenByCell.insert(designName, masters);
+                    hier.allCells.insert(designName);
                 }
+            } catch (const std::exception &ex) {
+                QApplication::restoreOverrideCursor();
+                return lmFail(errorOut, tr("Failed to walk %1: %2")
+                                            .arg(roomPath, QString::fromUtf8(ex.what())));
             }
-        } catch (const std::exception &ex) {
-            return lmFail(errorOut, tr("Failed to walk %1: %2")
-                                        .arg(roomPath, QString::fromUtf8(ex.what())));
+        }
+
+        QStringList filePending = roots;
+        QSet<QString> fileVisited;
+        while (!filePending.isEmpty()) {
+            const QString fileCell = filePending.takeFirst();
+            if (fileCell.isEmpty() || fileVisited.contains(fileCell)) {
+                continue;
+            }
+            fileVisited.insert(fileCell);
+            if (fileCell != node.cell) {
+                mark(&kept, &keptSet, node.library + QLatin1Char('/') + fileCell + QLatin1Char('/') + node.view);
+            }
+            const QStringList children = childrenByCell.value(fileCell);
+            for (const QString &master : children) {
+                if (master.isEmpty()) {
+                    continue;
+                }
+                if (hier.allCells.contains(master)) {
+                    filePending.append(master);
+                    continue;
+                }
+                const QString masterLib = resolveMaster(node.library, master);
+                if (masterLib.isEmpty()) {
+                    mark(&unresolved, &unresolvedSet, master);
+                    continue;
+                }
+                pending.append({masterLib, master, nextViewFor(masterLib, master, node.view)});
+            }
         }
 #endif
     }
+    QApplication::restoreOverrideCursor();
 
     if (keptOut) {
         *keptOut = kept;
@@ -502,9 +641,15 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
     }
 
     info(tr("Hierarchy %1/%2/%3").arg(library, cell, startView), false);
-    for (const QString &line : kept) {
-        info(QStringLiteral("  ") + line, false);
+    const int keptLimit = 200;
+    const int keptShown = qMin(kept.size(), keptLimit);
+    for (int i = 0; i < keptShown; ++i) {
+        info(QStringLiteral("  ") + kept.at(i), false);
     }
+    if (kept.size() > keptLimit) {
+        info(tr("  ... %1 more cell(s)").arg(kept.size() - keptLimit), false);
+    }
+    info(tr("Cells: %1").arg(kept.size()), false);
     info(tr("Skipped libraries:"), false);
     if (skipped.isEmpty()) {
         info(QStringLiteral("  (none)"), false);
@@ -1055,20 +1200,70 @@ void MainWindow::showCopyWizardDialog()
 {
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Copy Wizard"));
+    dialog.resize(460, 360);
     auto *form = new QFormLayout(&dialog);
     auto *mode = new QComboBox(&dialog);
     mode->addItems(QStringList() << QStringLiteral("simple") << QStringLiteral("hierarchical")
                                  << QStringLiteral("exact") << QStringLiteral("by_view"));
-    auto *srcLib = new QLineEdit(getCurrentLibraryName(), &dialog);
-    auto *destLib = new QLineEdit(&dialog);
-    auto *cell = new QLineEdit(getCurrentGroupName(), &dialog);
-    auto *view = new QLineEdit(getCurrentViewName(), &dialog);
+    const QStringList libraries = registeredLibraryNames();
+    auto *srcLib = new QComboBox(&dialog);
+    auto *destLib = new QComboBox(&dialog);
+    auto *cell = new QComboBox(&dialog);
+    auto *view = new QComboBox(&dialog);
     auto *newName = new QLineEdit(&dialog);
-    auto *skip = new QLineEdit(&dialog);
-    auto *cellFilter = new QLineEdit(&dialog);
-    auto *viewFilter = new QLineEdit(&dialog);
+    auto *skip = new QComboBox(&dialog);
+    auto *cellFilter = new QComboBox(&dialog);
+    auto *viewFilter = new QComboBox(&dialog);
     auto *update = new QComboBox(&dialog);
     update->addItems(QStringList() << QStringLiteral("new_copies_only") << QStringLiteral("entire_library"));
+    fillNameCombo(srcLib, libraries, getCurrentLibraryName(), false);
+    fillNameCombo(destLib, libraries, QString(), true);
+    destLib->setCurrentIndex(-1);
+    destLib->setEditText(QString());
+    fillNameCombo(skip, QStringList() << QString() << libraries, QString(), true);
+
+    auto cellsForLibrary = [this](const QString &library) {
+        QStringList cells = discoverCellNamesFromDisk(library);
+        if (cells.isEmpty()) {
+            cells = getCurrentGroups(library);
+        }
+        return cells;
+    };
+    auto viewsForCell = [this](const QString &library, const QString &cellName) {
+        QStringList views;
+        views << QString();
+        views << discoverViewNamesFromDisk(library, cellName);
+        return views;
+    };
+    auto refreshCopyFilters = [&]() {
+        const QString library = comboText(srcLib);
+        const QStringList cells = cellsForLibrary(library);
+        fillNameCombo(cellFilter, QStringList() << QString() << cells, comboText(cellFilter), true);
+        QStringList views;
+        views << QString();
+        for (const QString &cellName : cells) {
+            for (const QString &viewName : discoverViewNamesFromDisk(library, cellName)) {
+                if (!views.contains(viewName)) {
+                    views << viewName;
+                }
+            }
+        }
+        fillNameCombo(viewFilter, views, comboText(viewFilter), true);
+    };
+    auto refreshViews = [&]() {
+        const QString keepView = comboText(view);
+        fillNameCombo(view, viewsForCell(comboText(srcLib), comboText(cell)),
+                      keepView.isEmpty() ? getCurrentViewName() : keepView, false);
+        refreshCopyFilters();
+    };
+    auto refreshCells = [&]() {
+        const QString keepCell = comboText(cell);
+        fillNameCombo(cell, cellsForLibrary(comboText(srcLib)),
+                      keepCell.isEmpty() ? getCurrentGroupName() : keepCell, false);
+        refreshViews();
+    };
+    refreshCells();
+
     form->addRow(tr("Mode"), mode);
     form->addRow(tr("Source library"), srcLib);
     form->addRow(tr("Destination library"), destLib);
@@ -1079,6 +1274,8 @@ void MainWindow::showCopyWizardDialog()
     form->addRow(tr("Cell filter"), cellFilter);
     form->addRow(tr("View filter"), viewFilter);
     form->addRow(tr("Update instances"), update);
+    connect(srcLib, &QComboBox::currentTextChanged, &dialog, refreshCells);
+    connect(cell, &QComboBox::currentTextChanged, &dialog, refreshViews);
     auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     form->addRow(box);
     connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
@@ -1087,10 +1284,10 @@ void MainWindow::showCopyWizardDialog()
         return;
     }
     QString err;
-    lmCopyWizard(mode->currentText(), srcLib->text().trimmed(), destLib->text().trimmed(),
-                 cell->text().trimmed(), view->text().trimmed(), newName->text().trimmed(),
-                 QStringList(), splitNames(skip->text()), cellFilter->text().trimmed(),
-                 viewFilter->text().trimmed(), update->currentText(), false, &err);
+    lmCopyWizard(mode->currentText(), comboText(srcLib), comboText(destLib),
+                 comboText(cell), comboText(view), newName->text().trimmed(),
+                 QStringList(), splitNames(comboText(skip)), comboText(cellFilter),
+                 comboText(viewFilter), update->currentText(), false, &err);
 }
 
 void MainWindow::showChangeReferencesDialog()
@@ -1103,8 +1300,15 @@ void MainWindow::showChangeReferencesDialog()
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Change References"));
     auto *form = new QFormLayout(&dialog);
-    auto *fromCell = new QLineEdit(getCurrentGroupName(), &dialog);
-    auto *toCell = new QLineEdit(&dialog);
+    QStringList cells = discoverCellNamesFromDisk(library);
+    if (cells.isEmpty()) {
+        cells = getCurrentGroups(library);
+    }
+    auto *fromCell = new QComboBox(&dialog);
+    auto *toCell = new QComboBox(&dialog);
+    fillNameCombo(fromCell, cells, getCurrentGroupName(), false);
+    fillNameCombo(toCell, QStringList() << QString() << cells, QString(), false);
+    toCell->setCurrentIndex(0);
     form->addRow(tr("From cell"), fromCell);
     form->addRow(tr("To cell"), toCell);
     auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
@@ -1115,7 +1319,7 @@ void MainWindow::showChangeReferencesDialog()
         return;
     }
     QString err;
-    lmChangeReferences(library, fromCell->text().trimmed(), toCell->text().trimmed(), &err);
+    lmChangeReferences(library, comboText(fromCell), comboText(toCell), &err);
 }
 
 bool MainWindow::nameMatchesListFilter(const QString &name, const QString &filter) const
@@ -1481,30 +1685,41 @@ void MainWindow::showDeleteByViewDialog()
     QDialog dialog(this);
     dialog.setWindowTitle(tr("Delete By View"));
     auto *form = new QFormLayout(&dialog);
-    auto *cellFilter = new QLineEdit(&dialog);
-    auto *viewFilter = new QLineEdit(&dialog);
+    const QStringList cells = discoverCellNamesFromDisk(library);
+    QStringList views;
+    views << QString();
+    for (const QString &cell : cells) {
+        for (const QString &view : discoverViewNamesFromDisk(library, cell)) {
+            if (!views.contains(view)) {
+                views << view;
+            }
+        }
+    }
+    auto *cellFilter = new QComboBox(&dialog);
+    auto *viewFilter = new QComboBox(&dialog);
+    fillNameCombo(cellFilter, QStringList() << QString() << cells, QString(), true);
+    fillNameCombo(viewFilter, views, QString(), true);
     auto *preview = new QListWidget(&dialog);
     form->addRow(tr("Cell filter"), cellFilter);
     form->addRow(tr("View filter"), viewFilter);
     form->addRow(tr("Preview"), preview);
     auto refreshPreview = [&]() {
         preview->clear();
-        const QStringList cells = discoverCellNamesFromDisk(library);
         for (const QString &cell : cells) {
-            if (!nameMatchesListFilter(cell, cellFilter->text())) {
+            if (!nameMatchesListFilter(cell, comboText(cellFilter))) {
                 continue;
             }
-            const QStringList views = discoverViewNamesFromDisk(library, cell);
-            for (const QString &view : views) {
-                if (!nameMatchesListFilter(view, viewFilter->text())) {
+            const QStringList cellViews = discoverViewNamesFromDisk(library, cell);
+            for (const QString &view : cellViews) {
+                if (!nameMatchesListFilter(view, comboText(viewFilter))) {
                     continue;
                 }
                 preview->addItem(cell + QLatin1Char('/') + view);
             }
         }
     };
-    connect(cellFilter, &QLineEdit::textChanged, &dialog, refreshPreview);
-    connect(viewFilter, &QLineEdit::textChanged, &dialog, refreshPreview);
+    connect(cellFilter, &QComboBox::currentTextChanged, &dialog, refreshPreview);
+    connect(viewFilter, &QComboBox::currentTextChanged, &dialog, refreshPreview);
     refreshPreview();
     auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     form->addRow(box);
@@ -1514,5 +1729,5 @@ void MainWindow::showDeleteByViewDialog()
         return;
     }
     QString err;
-    lmDeleteByView(library, cellFilter->text().trimmed(), viewFilter->text().trimmed(), true, &err);
+    lmDeleteByView(library, comboText(cellFilter), comboText(viewFilter), true, &err);
 }

@@ -20,6 +20,7 @@ private slots:
     void renameCellCanKeepOldInstances();
     void categoryMembershipPersistsAcrossReload();
     void hierarchyWalkListsMastersAndSkipped();
+    void hierarchyWalkWaferDoesNotHang();
     void copyWizardHierarchicalCopiesChildren();
     void changeReferencesRetargetsRoomInstances();
     void combinedLibraryGroupPersistsAndShowsCells();

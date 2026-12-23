@@ -7,10 +7,12 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QListWidget>
 #include <QTemporaryDir>
 #include <QTextStream>
@@ -682,6 +684,53 @@ void LmCommandsTest::hierarchyWalkListsMastersAndSkipped()
 #ifndef LIBMAN_NO_ROOM
     QVERIFY(messages.contains(QStringLiteral("hierlib/inv/schematic")));
     QVERIFY(messages.contains(QStringLiteral("skiplib/nmos")));
+#endif
+}
+
+void LmCommandsTest::hierarchyWalkWaferDoesNotHang()
+{
+#ifdef LIBMAN_NO_ROOM
+    QSKIP("ROOM hierarchy sniff is required");
+#else
+    const QString waferFile = QFileInfo(QDir(libmanTestDataDir()).filePath(
+                                            QStringLiteral("../../data/bench-t623/wafer.layout.room")))
+                                  .absoluteFilePath();
+    if (!QFileInfo::exists(waferFile)) {
+        QSKIP("wafer.layout.room is not available");
+    }
+
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("waferlib"));
+    createLib.insert(QStringLiteral("path"), QFileInfo(waferFile).absolutePath());
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    QJsonObject walk;
+    walk.insert(QStringLiteral("cmd"), QStringLiteral("hierarchy_walk"));
+    walk.insert(QStringLiteral("library"), QStringLiteral("waferlib"));
+    walk.insert(QStringLiteral("cell"), QStringLiteral("wafer"));
+    walk.insert(QStringLiteral("view"), QStringLiteral("layout"));
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), walk, &error), qPrintable(error));
+    QVERIFY2(timer.elapsed() < 30000, qPrintable(QStringLiteral("wafer hierarchy walk took %1 ms").arg(timer.elapsed())));
+
+    const QString messages = MainWindowTestHooks::messagesText(w.get());
+    QVERIFY(messages.contains(QStringLiteral("Cells:")));
+    const QRegularExpression cellsRe(QStringLiteral("Cells: (\\d+)"));
+    const QRegularExpressionMatch match = cellsRe.match(messages);
+    QVERIFY(match.hasMatch());
+    QVERIFY(match.captured(1).toInt() > 1000);
+    QVERIFY(messages.contains(QStringLiteral("more cell(s)")));
 #endif
 }
 
