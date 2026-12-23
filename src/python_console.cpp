@@ -110,6 +110,34 @@ def replay(path):
     abs_path = os.path.abspath(os.path.expanduser(str(path)))
     return _lm_call("replay", path=abs_path)
 
+def _lm_names(value):
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [part for part in value.replace(",", " ").split() if part]
+    return [str(item) for item in value]
+
+def category_create(library, name):
+    return _lm_call("category_create", library=str(library), name=str(name))
+
+def category_set_cells(library, category, cells):
+    return _lm_call("category_set_cells", library=str(library), category=str(category), cells=_lm_names(cells))
+
+def category_rename(library, category, new_name):
+    return _lm_call("category_rename", library=str(library), category=str(category), new_name=str(new_name))
+
+def category_delete(library, category, delete_files=True):
+    return _lm_call("category_delete", library=str(library), category=str(category), delete_files=bool(delete_files))
+
+def hierarchy_walk(library, cell, view="", skip_libraries=None):
+    return _lm_call("hierarchy_walk", library=str(library), cell=str(cell), view=str(view or ""), skip_libraries=_lm_names(skip_libraries))
+
+def copy_wizard(mode, library, dest_library, cell="", view="", new_name="", views=None, skip_libraries=None, cell_filter="", view_filter="", update_instances="new_copies_only", replace=False):
+    return _lm_call("copy_wizard", mode=str(mode), library=str(library), dest_library=str(dest_library), cell=str(cell or ""), view=str(view or ""), new_name=str(new_name or ""), views=_lm_names(views), skip_libraries=_lm_names(skip_libraries), cell_filter=str(cell_filter or ""), view_filter=str(view_filter or ""), update_instances=str(update_instances or "new_copies_only"), replace=bool(replace))
+
+def change_references(library, from_cell, to_cell):
+    return _lm_call("change_references", library=str(library), from_cell=str(from_cell), to_cell=str(to_cell))
+
 def get_path():
     _emit("get_path")
     line = sys.stdin.readline()
@@ -141,6 +169,13 @@ g["create_library"] = create_library
 g["create_cell"] = create_cell
 g["create_view"] = create_view
 g["replay"] = replay
+g["category_create"] = category_create
+g["category_set_cells"] = category_set_cells
+g["category_rename"] = category_rename
+g["category_delete"] = category_delete
+g["hierarchy_walk"] = hierarchy_walk
+g["copy_wizard"] = copy_wizard
+g["change_references"] = change_references
 sys.stdout.flush(); sys.stderr.flush()
 while True:
     header = sys.stdin.readline()

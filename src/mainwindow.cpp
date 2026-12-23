@@ -3213,28 +3213,7 @@ void MainWindow::on_listCategories_itemDoubleClicked(QTreeWidgetItem *item, int 
     m_itemText = item->text(column);
 
     m_ui->txtCatSearch->setText(m_itemText);
-
-    QString tool = m_properties->get<QString>("Editor");
-    if(tool.isEmpty()) {
-        error(QString("Please specify tool first."));
-        return;
-    }
-
-    QString libPath = getCurrentLibraryPath();
-    if(!QFileInfo(libPath).exists()) {
-        return;
-    }
-
-    QString catFile = QDir::toNativeSeparators(libPath + "/" + m_itemText + ".group");
-    if(!QFileInfo(catFile).exists()) {
-        return;
-    }
-
-    QProcess proc;
-    QStringList args;
-    args<<catFile;
-
-    proc.startDetached(tool, args);
+    editSelectedCategory();
 }
 
 
@@ -6081,7 +6060,11 @@ void MainWindow::refreshPythonCompleter()
         QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
         QStringLiteral("rename_library"), QStringLiteral("rename_cell"), QStringLiteral("rename_view"),
         QStringLiteral("create_library"), QStringLiteral("create_cell"),
-        QStringLiteral("create_view"), QStringLiteral("replay"), QStringLiteral("import"), QStringLiteral("from"),
+        QStringLiteral("create_view"), QStringLiteral("replay"),
+        QStringLiteral("category_create"), QStringLiteral("category_set_cells"),
+        QStringLiteral("category_rename"), QStringLiteral("category_delete"),
+        QStringLiteral("hierarchy_walk"), QStringLiteral("copy_wizard"),
+        QStringLiteral("change_references"), QStringLiteral("import"), QStringLiteral("from"),
         QStringLiteral("print"), QStringLiteral("True"), QStringLiteral("False"),
         QStringLiteral("None"), QStringLiteral("with"), QStringLiteral("as"),
         QStringLiteral("for"), QStringLiteral("in"), QStringLiteral("if"),
@@ -6233,7 +6216,11 @@ QStringList MainWindow::pythonCompletionSource(bool afterDot, const QString &rec
             QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
             QStringLiteral("rename_library"), QStringLiteral("rename_cell"), QStringLiteral("rename_view"),
             QStringLiteral("create_library"), QStringLiteral("create_cell"),
-            QStringLiteral("create_view"), QStringLiteral("replay"), QStringLiteral("print"),
+            QStringLiteral("create_view"), QStringLiteral("replay"),
+            QStringLiteral("category_create"), QStringLiteral("category_set_cells"),
+            QStringLiteral("category_rename"), QStringLiteral("category_delete"),
+            QStringLiteral("hierarchy_walk"), QStringLiteral("copy_wizard"),
+            QStringLiteral("change_references"), QStringLiteral("print"),
             QStringLiteral("True"), QStringLiteral("False"), QStringLiteral("None"),
             QStringLiteral("import"), QStringLiteral("from"), QStringLiteral("with"),
             QStringLiteral("as"), QStringLiteral("for"), QStringLiteral("in"),

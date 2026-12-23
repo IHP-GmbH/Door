@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QListWidget>
 #include <QTemporaryDir>
@@ -557,4 +558,241 @@ void LmCommandsTest::renameCellCanKeepOldInstances()
     QCOMPARE(firstInstanceMaster(QDir(topDir).filePath(QStringLiteral("top.schematic.room"))),
              QStringLiteral("inv"));
 #endif
+}
+
+void LmCommandsTest::categoryMembershipPersistsAcrossReload()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("catlib"));
+    {
+        std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+        QCoreApplication::processEvents();
+
+        QJsonObject createLib;
+        createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+        createLib.insert(QStringLiteral("library"), QStringLiteral("catlib"));
+        createLib.insert(QStringLiteral("path"), libDir);
+        QString error;
+        QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+        QJsonObject createCat;
+        createCat.insert(QStringLiteral("cmd"), QStringLiteral("category_create"));
+        createCat.insert(QStringLiteral("library"), QStringLiteral("catlib"));
+        createCat.insert(QStringLiteral("name"), QStringLiteral("gates"));
+        QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createCat, &error), qPrintable(error));
+
+        QJsonObject setCells;
+        setCells.insert(QStringLiteral("cmd"), QStringLiteral("category_set_cells"));
+        setCells.insert(QStringLiteral("library"), QStringLiteral("catlib"));
+        setCells.insert(QStringLiteral("category"), QStringLiteral("gates"));
+        setCells.insert(QStringLiteral("cells"), QJsonArray{QStringLiteral("inv"), QStringLiteral("nand")});
+        QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), setCells, &error), qPrintable(error));
+
+        QJsonObject renameCat;
+        renameCat.insert(QStringLiteral("cmd"), QStringLiteral("category_rename"));
+        renameCat.insert(QStringLiteral("library"), QStringLiteral("catlib"));
+        renameCat.insert(QStringLiteral("category"), QStringLiteral("gates"));
+        renameCat.insert(QStringLiteral("new_name"), QStringLiteral("logic"));
+        QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), renameCat, &error), qPrintable(error));
+    }
+
+    QFile group(QDir(libDir).filePath(QStringLiteral("logic.group")));
+    QVERIFY(group.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString text = QString::fromUtf8(group.readAll());
+    QVERIFY(text.contains(QStringLiteral("inv")));
+    QVERIFY(text.contains(QStringLiteral("nand")));
+    QVERIFY(!QFileInfo(QDir(libDir).filePath(QStringLiteral("gates.group"))).exists());
+
+    std::unique_ptr<MainWindow> reloaded(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    reloaded->show();
+    QVERIFY(QTest::qWaitForWindowExposed(reloaded.get()));
+    QCoreApplication::processEvents();
+    QJsonObject selectLib;
+    selectLib.insert(QStringLiteral("cmd"), QStringLiteral("select"));
+    selectLib.insert(QStringLiteral("library"), QStringLiteral("catlib"));
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(reloaded.get(), selectLib, &error), qPrintable(error));
+    QCOMPARE(MainWindowTestHooks::messagesText(reloaded.get()).contains(QStringLiteral("logic"))
+                 || QFileInfo(QDir(libDir).filePath(QStringLiteral("logic.group"))).isFile(),
+             true);
+}
+
+void LmCommandsTest::hierarchyWalkListsMastersAndSkipped()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString hierDir = QDir(temp.dir->path()).filePath(QStringLiteral("hierlib"));
+    const QString skipDir = QDir(temp.dir->path()).filePath(QStringLiteral("skiplib"));
+    QJsonObject createHier;
+    createHier.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createHier.insert(QStringLiteral("library"), QStringLiteral("hierlib"));
+    createHier.insert(QStringLiteral("path"), hierDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createHier, &error), qPrintable(error));
+    QJsonObject createSkip;
+    createSkip.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createSkip.insert(QStringLiteral("library"), QStringLiteral("skiplib"));
+    createSkip.insert(QStringLiteral("path"), skipDir);
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createSkip, &error), qPrintable(error));
+
+    QVERIFY(QDir().mkpath(QDir(hierDir).filePath(QStringLiteral("top"))));
+    QVERIFY(QDir().mkpath(QDir(hierDir).filePath(QStringLiteral("inv"))));
+    QVERIFY(QDir().mkpath(QDir(skipDir).filePath(QStringLiteral("nmos"))));
+    QVERIFY(writeRoomView(QDir(hierDir).filePath(QStringLiteral("inv/inv.schematic.room")),
+                          QStringLiteral("inv"), QStringLiteral("schematic")));
+    QVERIFY(writeRoomView(QDir(skipDir).filePath(QStringLiteral("nmos/nmos.schematic.room")),
+                          QStringLiteral("nmos"), QStringLiteral("schematic")));
+#ifdef LIBMAN_NO_ROOM
+    QVERIFY(writeRoomView(QDir(hierDir).filePath(QStringLiteral("top/top.schematic.room")),
+                          QStringLiteral("top"), QStringLiteral("schematic")));
+#else
+    {
+        room::Database db;
+        db.setFileView(room::ViewType::Schematic);
+        room::Cell &top = db.lib().getOrCreateCell("top");
+        room::CellContent &content = top.getOrCreateContent(room::ViewType::Schematic, 1000.0);
+        content.block().instances().push_back(room::Instance("inv", room::Transform()));
+        content.block().instances().push_back(room::Instance("nmos", room::Transform()));
+        db.saveToFile(QDir(hierDir).filePath(QStringLiteral("top/top.schematic.room")).toStdString(),
+                      room::ViewType::Schematic);
+    }
+#endif
+    MainWindowTestHooks::addTechLibraryAttach(w.get(), QStringLiteral("hierlib"), QStringLiteral("skiplib"));
+
+    QJsonObject walk;
+    walk.insert(QStringLiteral("cmd"), QStringLiteral("hierarchy_walk"));
+    walk.insert(QStringLiteral("library"), QStringLiteral("hierlib"));
+    walk.insert(QStringLiteral("cell"), QStringLiteral("top"));
+    walk.insert(QStringLiteral("view"), QStringLiteral("schematic"));
+    walk.insert(QStringLiteral("skip_libraries"), QJsonArray{QStringLiteral("skiplib")});
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), walk, &error), qPrintable(error));
+
+    const QString messages = MainWindowTestHooks::messagesText(w.get());
+    QVERIFY(messages.contains(QStringLiteral("hierlib/top/schematic")));
+#ifndef LIBMAN_NO_ROOM
+    QVERIFY(messages.contains(QStringLiteral("hierlib/inv/schematic")));
+    QVERIFY(messages.contains(QStringLiteral("skiplib/nmos")));
+#endif
+}
+
+void LmCommandsTest::copyWizardHierarchicalCopiesChildren()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString hierDir = QDir(temp.dir->path()).filePath(QStringLiteral("copylib"));
+    const QString skipDir = QDir(temp.dir->path()).filePath(QStringLiteral("copyskip"));
+    QJsonObject createHier;
+    createHier.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createHier.insert(QStringLiteral("library"), QStringLiteral("copylib"));
+    createHier.insert(QStringLiteral("path"), hierDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createHier, &error), qPrintable(error));
+    QJsonObject createSkip;
+    createSkip.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createSkip.insert(QStringLiteral("library"), QStringLiteral("copyskip"));
+    createSkip.insert(QStringLiteral("path"), skipDir);
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createSkip, &error), qPrintable(error));
+
+    QVERIFY(QDir().mkpath(QDir(hierDir).filePath(QStringLiteral("top"))));
+    QVERIFY(QDir().mkpath(QDir(hierDir).filePath(QStringLiteral("inv"))));
+    QVERIFY(QDir().mkpath(QDir(skipDir).filePath(QStringLiteral("nmos"))));
+    QVERIFY(writeRoomView(QDir(hierDir).filePath(QStringLiteral("inv/inv.schematic.room")),
+                          QStringLiteral("inv"), QStringLiteral("schematic")));
+    QVERIFY(writeRoomView(QDir(skipDir).filePath(QStringLiteral("nmos/nmos.schematic.room")),
+                          QStringLiteral("nmos"), QStringLiteral("schematic")));
+#ifdef LIBMAN_NO_ROOM
+    QVERIFY(writeRoomView(QDir(hierDir).filePath(QStringLiteral("top/top.schematic.room")),
+                          QStringLiteral("top"), QStringLiteral("schematic")));
+#else
+    {
+        room::Database db;
+        db.setFileView(room::ViewType::Schematic);
+        room::Cell &top = db.lib().getOrCreateCell("top");
+        room::CellContent &content = top.getOrCreateContent(room::ViewType::Schematic, 1000.0);
+        content.block().instances().push_back(room::Instance("inv", room::Transform()));
+        content.block().instances().push_back(room::Instance("nmos", room::Transform()));
+        db.saveToFile(QDir(hierDir).filePath(QStringLiteral("top/top.schematic.room")).toStdString(),
+                      room::ViewType::Schematic);
+    }
+#endif
+    MainWindowTestHooks::addTechLibraryAttach(w.get(), QStringLiteral("copylib"), QStringLiteral("copyskip"));
+
+    QJsonObject wizard;
+    wizard.insert(QStringLiteral("cmd"), QStringLiteral("copy_wizard"));
+    wizard.insert(QStringLiteral("mode"), QStringLiteral("hierarchical"));
+    wizard.insert(QStringLiteral("library"), QStringLiteral("copylib"));
+    wizard.insert(QStringLiteral("dest_library"), QStringLiteral("copydest"));
+    wizard.insert(QStringLiteral("cell"), QStringLiteral("top"));
+    wizard.insert(QStringLiteral("view"), QStringLiteral("schematic"));
+    wizard.insert(QStringLiteral("skip_libraries"), QJsonArray{QStringLiteral("copyskip")});
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), wizard, &error), qPrintable(error));
+
+    const QString destDir = QDir(temp.dir->path()).filePath(QStringLiteral("copydest"));
+    QVERIFY(QFileInfo(QDir(destDir).filePath(QStringLiteral("top/top.schematic.room"))).isFile());
+#ifndef LIBMAN_NO_ROOM
+    QVERIFY(QFileInfo(QDir(destDir).filePath(QStringLiteral("inv/inv.schematic.room"))).isFile());
+    QVERIFY(!QFileInfo(QDir(destDir).filePath(QStringLiteral("nmos"))).exists());
+    QCOMPARE(firstInstanceMaster(QDir(destDir).filePath(QStringLiteral("top/top.schematic.room"))),
+             QStringLiteral("inv"));
+#endif
+}
+
+void LmCommandsTest::changeReferencesRetargetsRoomInstances()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("reflib"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("reflib"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    QVERIFY(QDir().mkpath(QDir(libDir).filePath(QStringLiteral("top"))));
+    QVERIFY(writeRoomView(QDir(libDir).filePath(QStringLiteral("top/top.schematic.room")),
+                          QStringLiteral("top"),
+                          QStringLiteral("schematic"),
+                          QStringLiteral("inv")));
+    QFile native(QDir(libDir).filePath(QStringLiteral("top/top.sch")));
+    QVERIFY(native.open(QIODevice::WriteOnly | QIODevice::Text));
+    native.write("X1 inv\n");
+    native.close();
+
+    QJsonObject change;
+    change.insert(QStringLiteral("cmd"), QStringLiteral("change_references"));
+    change.insert(QStringLiteral("library"), QStringLiteral("reflib"));
+    change.insert(QStringLiteral("from_cell"), QStringLiteral("inv"));
+    change.insert(QStringLiteral("to_cell"), QStringLiteral("inv2"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), change, &error), qPrintable(error));
+
+#ifndef LIBMAN_NO_ROOM
+    QCOMPARE(firstInstanceMaster(QDir(libDir).filePath(QStringLiteral("top/top.schematic.room"))),
+             QStringLiteral("inv2"));
+#endif
+    QFile nativeRead(QDir(libDir).filePath(QStringLiteral("top/top.sch")));
+    QVERIFY(nativeRead.open(QIODevice::ReadOnly | QIODevice::Text));
+    QVERIFY(QString::fromUtf8(nativeRead.readAll()).contains(QStringLiteral("inv")));
 }

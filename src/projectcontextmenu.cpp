@@ -414,6 +414,16 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
         menu->addAction(copyProj);
         addAction(copyProj);
 
+        QAction *copyWizardLib = new QAction(tr("Copy &Wizard..."), this);
+        copyWizardLib->setStatusTip(tr("Copy cells with the Library Manager copy wizard."));
+        connect(copyWizardLib, &QAction::triggered, this, &MainWindow::showCopyWizardDialog);
+        menu->addAction(copyWizardLib);
+
+        QAction *changeRefsLib = new QAction(tr("Change Re&ferences..."), this);
+        changeRefsLib->setStatusTip(tr("Retarget ROOM instance masters in this library."));
+        connect(changeRefsLib, &QAction::triggered, this, &MainWindow::showChangeReferencesDialog);
+        menu->addAction(changeRefsLib);
+
         if(isProjectCopied()) {
             QAction *pasteProj = new QAction(tr("&Paste"), this);
             pasteProj->setIcon(QIcon(":/icons/paste.svg"));

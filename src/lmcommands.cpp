@@ -12,6 +12,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QFileSystemWatcher>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QListWidget>
@@ -192,6 +193,37 @@ bool MainWindow::executeLmCommand(const QJsonObject &cmd, QString *errorOut)
         ok = lmCreateCell(library, cell, errorOut);
     } else if (op == QLatin1String("create_view")) {
         ok = lmCreateView(library, cell, view, errorOut);
+    } else if (op == QLatin1String("category_create")) {
+        const QString name = jsonText(cmd, "name").isEmpty() ? jsonText(cmd, "category") : jsonText(cmd, "name");
+        ok = lmCategoryCreate(library, name, errorOut);
+    } else if (op == QLatin1String("category_set_cells")) {
+        ok = lmCategorySetCells(library, jsonText(cmd, "category"), lmJsonStringList(cmd, "cells"), errorOut);
+    } else if (op == QLatin1String("category_rename")) {
+        ok = lmCategoryRename(library, jsonText(cmd, "category"), newName, errorOut);
+    } else if (op == QLatin1String("category_delete")) {
+        ok = lmCategoryDelete(library, jsonText(cmd, "category"), jsonFlag(cmd, "delete_files", true), errorOut);
+    } else if (op == QLatin1String("hierarchy_walk")) {
+        ok = lmHierarchyWalk(library, cell, view, lmJsonStringList(cmd, "skip_libraries"), errorOut);
+    } else if (op == QLatin1String("copy_wizard")) {
+        QString update = jsonText(cmd, "update_instances");
+        if (update.isEmpty()) {
+            update = QStringLiteral("new_copies_only");
+        }
+        ok = lmCopyWizard(jsonText(cmd, "mode"),
+                          library,
+                          jsonText(cmd, "dest_library"),
+                          cell,
+                          view,
+                          newName,
+                          lmJsonStringList(cmd, "views"),
+                          lmJsonStringList(cmd, "skip_libraries"),
+                          jsonText(cmd, "cell_filter"),
+                          jsonText(cmd, "view_filter"),
+                          update,
+                          jsonFlag(cmd, "replace", false),
+                          errorOut);
+    } else if (op == QLatin1String("change_references")) {
+        ok = lmChangeReferences(library, jsonText(cmd, "from_cell"), jsonText(cmd, "to_cell"), errorOut);
     } else {
         ok = lmFail(errorOut, tr("Unknown Library Manager command '%1'.").arg(op));
     }
@@ -1411,7 +1443,11 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
         QStringLiteral("paste_view"), QStringLiteral("delete_library"), QStringLiteral("delete_cell"),
         QStringLiteral("delete_view"), QStringLiteral("rename_library"), QStringLiteral("rename_cell"),
         QStringLiteral("rename_view"), QStringLiteral("create_library"),
-        QStringLiteral("create_cell"), QStringLiteral("create_view")
+        QStringLiteral("create_cell"), QStringLiteral("create_view"),
+        QStringLiteral("category_create"), QStringLiteral("category_set_cells"),
+        QStringLiteral("category_rename"), QStringLiteral("category_delete"),
+        QStringLiteral("hierarchy_walk"), QStringLiteral("copy_wizard"),
+        QStringLiteral("change_references")
     };
     if (!known.contains(name)) {
         return false;
@@ -1441,6 +1477,31 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
         bool ok = false;
         const bool value = pythonFlag(args.at(index), &ok);
         return ok ? value : fallback;
+    };
+    auto listArg = [&](int index) -> QJsonArray {
+        QJsonArray array;
+        if (index >= args.size() || args.at(index).isEmpty()) {
+            return array;
+        }
+        QString token = args.at(index).trimmed();
+        if (token.startsWith(QLatin1Char('[')) && token.endsWith(QLatin1Char(']'))) {
+            token = token.mid(1, token.size() - 2);
+        }
+        QString splitError;
+        const QStringList parts = splitPythonArgs(token, &splitError);
+        if (!splitError.isEmpty()) {
+            const QStringList names = token.split(QRegularExpression(QStringLiteral("[,\\s]+")), Qt::SkipEmptyParts);
+            for (const QString &name : names) {
+                array.append(name.trimmed());
+            }
+            return array;
+        }
+        for (const QString &part : parts) {
+            bool ok = false;
+            const QString value = unquotePython(part, &ok);
+            array.append(ok ? value : part.trimmed());
+        }
+        return array;
     };
 
     QJsonObject cmd;
@@ -1493,6 +1554,43 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
     } else if (name == QLatin1String("create_library")) {
         cmd.insert(QStringLiteral("library"), textArg(0));
         cmd.insert(QStringLiteral("path"), textArg(1));
+    } else if (name == QLatin1String("category_create")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("name"), textArg(1));
+    } else if (name == QLatin1String("category_set_cells")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("category"), textArg(1));
+        cmd.insert(QStringLiteral("cells"), listArg(2));
+    } else if (name == QLatin1String("category_rename")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("category"), textArg(1));
+        cmd.insert(QStringLiteral("new_name"), textArg(2));
+    } else if (name == QLatin1String("category_delete")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("category"), textArg(1));
+        cmd.insert(QStringLiteral("delete_files"), flagArg(2, true));
+    } else if (name == QLatin1String("hierarchy_walk")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell"), textArg(1));
+        cmd.insert(QStringLiteral("view"), textArg(2));
+        cmd.insert(QStringLiteral("skip_libraries"), listArg(3));
+    } else if (name == QLatin1String("copy_wizard")) {
+        cmd.insert(QStringLiteral("mode"), textArg(0));
+        cmd.insert(QStringLiteral("library"), textArg(1));
+        cmd.insert(QStringLiteral("dest_library"), textArg(2));
+        cmd.insert(QStringLiteral("cell"), textArg(3));
+        cmd.insert(QStringLiteral("view"), textArg(4));
+        cmd.insert(QStringLiteral("new_name"), textArg(5));
+        cmd.insert(QStringLiteral("views"), listArg(6));
+        cmd.insert(QStringLiteral("skip_libraries"), listArg(7));
+        cmd.insert(QStringLiteral("cell_filter"), textArg(8));
+        cmd.insert(QStringLiteral("view_filter"), textArg(9));
+        cmd.insert(QStringLiteral("update_instances"), textArg(10));
+        cmd.insert(QStringLiteral("replace"), flagArg(11, false));
+    } else if (name == QLatin1String("change_references")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("from_cell"), textArg(1));
+        cmd.insert(QStringLiteral("to_cell"), textArg(2));
     }
     if (cmdOut) {
         *cmdOut = cmd;

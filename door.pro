@@ -41,6 +41,7 @@ SOURCES += \
     src/lstreamcellreader.cpp \
     src/mainwindow.cpp \
     src/lmcommands.cpp \
+    src/lmtools.cpp \
     src/assistant/assistantmcp.cpp \
     src/assistant/assistantagent.cpp \
     src/assistant/assistantchatpanel.cpp \

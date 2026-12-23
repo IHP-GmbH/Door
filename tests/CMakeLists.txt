@@ -98,6 +98,7 @@ add_executable(tst_libman_gui
 
     ${LIBMAN_ROOT}/src/mainwindow.cpp
     ${LIBMAN_ROOT}/src/lmcommands.cpp
+    ${LIBMAN_ROOT}/src/lmtools.cpp
     ${LIBMAN_ROOT}/src/python_console.cpp
     ${LIBMAN_ROOT}/src/sessionlog.cpp
     ${LIBMAN_ROOT}/src/libfileparser.cpp

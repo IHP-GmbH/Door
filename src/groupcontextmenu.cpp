@@ -102,6 +102,21 @@ void MainWindow::showGroupMenu(const QPoint &pos)
         menu->addAction(renameGroup);
         addAction(renameGroup);
 
+        QAction *hierGroup = new QAction(tr("Show &Hierarchy"), this);
+        hierGroup->setStatusTip(tr("Walk ROOM hierarchy from the selected cell."));
+        connect(hierGroup, &QAction::triggered, this, &MainWindow::showHierarchyWalkDialog);
+        menu->addAction(hierGroup);
+
+        QAction *copyWizardGroup = new QAction(tr("Copy &Wizard..."), this);
+        copyWizardGroup->setStatusTip(tr("Copy cells with the Library Manager copy wizard."));
+        connect(copyWizardGroup, &QAction::triggered, this, &MainWindow::showCopyWizardDialog);
+        menu->addAction(copyWizardGroup);
+
+        QAction *changeRefsGroup = new QAction(tr("Change Re&ferences..."), this);
+        changeRefsGroup->setStatusTip(tr("Retarget ROOM instance masters in this library."));
+        connect(changeRefsGroup, &QAction::triggered, this, &MainWindow::showChangeReferencesDialog);
+        menu->addAction(changeRefsGroup);
+
         QAction *delGroup = new QAction(tr("&Delete"), this);
         delGroup->setIcon(QIcon(":/icons/delete.svg"));
         delGroup->setShortcut(QKeySequence::Delete);

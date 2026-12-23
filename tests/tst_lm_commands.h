@@ -18,6 +18,10 @@ private slots:
     void lockedLibraryRejectsRename();
     void renameCellUpdatesRoomInstances();
     void renameCellCanKeepOldInstances();
+    void categoryMembershipPersistsAcrossReload();
+    void hierarchyWalkListsMastersAndSkipped();
+    void copyWizardHierarchicalCopiesChildren();
+    void changeReferencesRetargetsRoomInstances();
 };
 
 #endif // TST_LM_COMMANDS_H

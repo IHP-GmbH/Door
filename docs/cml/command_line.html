@@ -32,6 +32,10 @@
     <li><a href="#rename_view"><code>rename_view(library, cell, view, new_name)</code></a> — rename a view</li>
     <li><a href="#create"><code>create_library</code> / <code>create_cell</code> / <code>create_view</code></a> — create library objects</li>
     <li><a href="#replay"><code>replay(path)</code></a> — replay command lines from a door.log file</li>
+    <li><a href="#category"><code>category_create</code> / <code>category_set_cells</code> / <code>category_rename</code> / <code>category_delete</code></a> — edit <code>.group</code> categories</li>
+    <li><a href="#hierarchy_walk"><code>hierarchy_walk(library, cell, view="", skip_libraries=[])</code></a> — walk ROOM hierarchy</li>
+    <li><a href="#copy_wizard"><code>copy_wizard(...)</code></a> — simple, hierarchical, exact, or by-view copy</li>
+    <li><a href="#change_references"><code>change_references(library, from_cell, to_cell)</code></a> — retarget ROOM masters</li>
   </ul>
 
   <h2 id="get_path"><span class="sig">get_path()</span></h2>
@@ -104,5 +108,23 @@ create_view("work", "inv", "layout")</pre>
   <h2 id="replay"><span class="sig">replay(path)</span></h2>
   <p>Replays the <code>\i</code> command lines from a <code>door.log</code> file. Output and error lines are skipped. Replay stops on the first error. The log that Door is writing is snapshotted first, so newly written lines are not executed again. The same action is <strong>File → Replay Log...</strong>.</p>
   <pre>replay(r"C:/chips/work/door.log")</pre>
+
+  <h2 id="category"><span class="sig">category_set_cells(library, category, cells)</span></h2>
+  <p>Categories are flat <code>&lt;name&gt;.group</code> files. <code>category_create</code> makes an empty file, <code>category_set_cells</code> replaces the membership list, <code>category_rename</code> renames the file, and <code>category_delete</code> removes it. Nested categories are not supported. Double-click a category to edit its cells in Door.</p>
+  <pre>category_create("work", "gates")
+category_set_cells("work", "gates", ["inv", "nand"])
+category_rename("work", "gates", "logic")</pre>
+
+  <h2 id="hierarchy_walk"><span class="sig">hierarchy_walk(library, cell, view="", skip_libraries=[])</span></h2>
+  <p>Walks ROOM instances from the selected cell/view. Masters are resolved in the current library, then attached tech libraries, then PDK libraries. PDK cells and <code>skip_libraries</code> are listed separately and not expanded. A native layout without <code>*.layout.room</code> is marked non-walkable.</p>
+  <pre>hierarchy_walk("work", "top", "schematic", ["sg13g2_stdcell"])</pre>
+
+  <h2 id="copy_wizard"><span class="sig">copy_wizard(mode, library, dest_library, cell="", view="", new_name="", views=[], skip_libraries=[], cell_filter="", view_filter="", update_instances="new_copies_only")</span></h2>
+  <p>Modes: <code>simple</code>, <code>hierarchical</code>, <code>exact</code>, <code>by_view</code>. If the destination library does not exist, Door creates it next to the source library. PDK destinations stay blocked while the PDK is locked. After a rename during copy, <code>new_copies_only</code> rewrites masters in the new ROOM files; <code>entire_library</code> rewrites the destination library.</p>
+  <pre>copy_wizard("hierarchical", "work", "chip", "top", "schematic", "", [], ["sg13g2_stdcell"])</pre>
+
+  <h2 id="change_references"><span class="sig">change_references(library, from_cell, to_cell)</span></h2>
+  <p>Rewrites ROOM schematic, layout, and symbol instance masters in the library. Native <code>.gds</code>, <code>.oas</code>, <code>.sch</code>, and <code>.sym</code> files are only reported.</p>
+  <pre>change_references("work", "inv", "inv_x1")</pre>
 </body>
 </html>

@@ -18,6 +18,7 @@ class QMimeData;
 class QDropEvent;
 class QJsonObject;
 #include <QHash>
+#include <QMap>
 #include <QPair>
 #include <QSet>
 #include <QStringList>
@@ -277,6 +278,75 @@ private slots:
                                                      const QString &cell,
                                                      const QString &view,
                                                      QString *errorOut);
+    QStringList                         lmJsonStringList(const QJsonObject &cmd, const char *key);
+    bool                                lmCategoryCreate(const QString &library,
+                                                         const QString &name,
+                                                         QString *errorOut);
+    bool                                lmCategorySetCells(const QString &library,
+                                                           const QString &category,
+                                                           const QStringList &cells,
+                                                           QString *errorOut);
+    bool                                lmCategoryRename(const QString &library,
+                                                         const QString &category,
+                                                         const QString &newName,
+                                                         QString *errorOut);
+    bool                                lmCategoryDelete(const QString &library,
+                                                         const QString &category,
+                                                         bool deleteFiles,
+                                                         QString *errorOut);
+    QString                             lmRoomWalkPath(const QString &library,
+                                                       const QString &cell,
+                                                       const QString &view) const;
+    QString                             lmResolveMasterLibrary(const QString &fromLibrary,
+                                                               const QString &cellName) const;
+    bool                                collectHierarchyWalk(const QString &library,
+                                                             const QString &cell,
+                                                             const QString &view,
+                                                             const QStringList &skipLibraries,
+                                                             QStringList *keptOut,
+                                                             QStringList *skippedOut,
+                                                             QString *startViewOut,
+                                                             QString *errorOut);
+    bool                                lmHierarchyWalk(const QString &library,
+                                                        const QString &cell,
+                                                        const QString &view,
+                                                        const QStringList &skipLibraries,
+                                                        QString *errorOut);
+    bool                                rewriteRoomInstanceMasters(const QString &library,
+                                                                   const QMap<QString, QString> &mapping,
+                                                                   const QStringList &onlyFiles,
+                                                                   QString *errorOut);
+    bool                                lmChangeReferences(const QString &library,
+                                                           const QString &fromCell,
+                                                           const QString &toCell,
+                                                           QString *errorOut);
+    bool                                lmCopyOneView(const QString &srcLibrary,
+                                                      const QString &srcCell,
+                                                      const QString &srcView,
+                                                      const QString &destLibrary,
+                                                      const QString &destCell,
+                                                      bool replace,
+                                                      QString *copiedPath,
+                                                      QString *errorOut);
+    bool                                lmCopyWizard(const QString &mode,
+                                                     const QString &srcLibrary,
+                                                     const QString &destLibrary,
+                                                     const QString &cell,
+                                                     const QString &view,
+                                                     const QString &newName,
+                                                     const QStringList &views,
+                                                     const QStringList &skipLibraries,
+                                                     const QString &cellFilter,
+                                                     const QString &viewFilter,
+                                                     const QString &updateInstances,
+                                                     bool replace,
+                                                     QString *errorOut);
+    void                                editSelectedCategory();
+    void                                renameSelectedCategory();
+    void                                openSelectedCategoryFile();
+    void                                showHierarchyWalkDialog();
+    void                                showCopyWizardDialog();
+    void                                showChangeReferencesDialog();
     /*! Replay \i command lines from a door.log snapshot. Stops on the first error. */
     bool                                replaySessionLog(const QString &path, QString *errorOut);
 

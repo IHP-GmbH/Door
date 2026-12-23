@@ -10,6 +10,7 @@
 #include <QTextStream>
 #include <QFileDialog>
 #include <QInputDialog>
+#include <QKeySequence>
 #include <QGuiApplication>
 #include <QListWidgetItem>
 
@@ -42,6 +43,22 @@ void MainWindow::showCategoryMenu(const QPoint &pos)
     QList<QTreeWidgetItem *> items = m_ui->listCategories->selectedItems();
     if(items.count()) {
         menu->addSeparator();
+
+        QAction *editGroup = new QAction(tr("&Edit..."), this);
+        editGroup->setStatusTip(tr("Edit category membership."));
+        connect(editGroup, &QAction::triggered, this, &MainWindow::editSelectedCategory);
+        menu->addAction(editGroup);
+
+        QAction *renameGroup = new QAction(tr("&Rename"), this);
+        renameGroup->setShortcut(QKeySequence(Qt::Key_F2));
+        renameGroup->setStatusTip(tr("Rename category."));
+        connect(renameGroup, &QAction::triggered, this, &MainWindow::renameSelectedCategory);
+        menu->addAction(renameGroup);
+
+        QAction *openGroup = new QAction(tr("Open in &Editor"), this);
+        openGroup->setStatusTip(tr("Open the category file in the external editor."));
+        connect(openGroup, &QAction::triggered, this, &MainWindow::openSelectedCategoryFile);
+        menu->addAction(openGroup);
 
         QAction *delGroup = new QAction(tr("&Delete"), this);
         delGroup->setIcon(QIcon(":/icons/delete.svg"));
@@ -87,8 +104,8 @@ void MainWindow::addNewCategory()
     }
 
     QString catName = QFileInfo(catPath).completeBaseName();
-    logLmCommand(QStringLiteral("create_category(%1)")
-                     .arg(SessionLog::pyQuote(catName)));
+    logLmCommand(QStringLiteral("category_create(%1, %2)")
+                     .arg(SessionLog::pyQuote(getCurrentLibraryName()), SessionLog::pyQuote(catName)));
 
     QTreeWidgetItem *catId = new QTreeWidgetItem;
     catId->setText(0, catName);
@@ -134,8 +151,9 @@ void MainWindow::removeSelectedCategory()
                 if(deleteCats) {
                     QString catPath = QDir::toNativeSeparators(libPath + "/" + refText + ".group");
                     if(QFileInfo(catPath).exists()) {
-                        logLmCommand(QStringLiteral("delete_category(%1)")
-                                         .arg(SessionLog::pyQuote(refText)));
+                        logLmCommand(QStringLiteral("category_delete(%1, %2)")
+                                         .arg(SessionLog::pyQuote(getCurrentLibraryName()),
+                                              SessionLog::pyQuote(refText)));
                         info(QString("Removing category '%1'").arg(catPath), false);
                         QFile::remove(catPath);
                     }

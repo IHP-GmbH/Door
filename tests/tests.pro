@@ -47,6 +47,7 @@ SOURCES += \
     $$PWD/../src/lstreamcellreader.cpp \
     $$PWD/../src/mainwindow.cpp \
     $$PWD/../src/lmcommands.cpp \
+    $$PWD/../src/lmtools.cpp \
     $$PWD/../src/assistant/assistantmcp.cpp \
     $$PWD/../src/assistant/assistantagent.cpp \
     $$PWD/../src/assistant/assistantchatpanel.cpp \
