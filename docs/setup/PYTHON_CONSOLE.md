@@ -52,7 +52,7 @@ The session namespace already has:
 | `get_path()` | Selected view file, else the cell's preferred view, else library/PDK root. Forward slashes, so `db = room.open(get_path())` works on Windows |
 | `select` / `copy_*` / `paste_*` / `delete_*` / `rename_library` / `rename_cell` / `rename_view` / `create_*` | Same Library Manager actions as the menus. PDK lock still blocks writes. Menu copy and `copy_cell(...)` each write one `door.log` line. `rename_cell(..., update_instances=False)` keeps old ROOM masters |
 | `replay(path)` | Replay `\i` command lines from a `door.log` file. Also **File → Replay Log...**. Stops on the first error and does not re-execute lines written during replay |
-| `category_*` / `hierarchy_walk` / `copy_wizard` / `change_references` | Category membership, ROOM hierarchy walk, copy wizard, and ROOM master retarget. Same actions as the Library Manager menus |
+| `category_*` / `hierarchy_walk` / `copy_wizard` / `change_references` / `delete_by_view` | Category membership, ROOM hierarchy walk, copy wizard, ROOM master retarget, and filtered view delete. Same actions as the Library Manager menus |
 
 If `import room` fails, a red warning appears in Messages; install bindings from the Room repo (`pip install ./python`) or set the env vars above.
 

@@ -211,6 +211,20 @@
          </item>
         </layout>
        </widget>
+       <widget class="QGroupBox" name="groupFiles">
+        <property name="title">
+         <string>Files</string>
+        </property>
+        <layout class="QHBoxLayout" name="horizontalLayout_files">
+         <item>
+          <widget class="QListWidget" name="listFiles">
+           <property name="selectionMode">
+            <enum>QAbstractItemView::ExtendedSelection</enum>
+           </property>
+          </widget>
+         </item>
+        </layout>
+       </widget>
        <widget class="QGroupBox" name="groupSnapshot">
         <property name="title">
          <string>Snapshot</string>
@@ -398,6 +412,7 @@
     <addaction name="separator"/>
     <addaction name="actionShow_Documents"/>
     <addaction name="actionShow_Categories"/>
+    <addaction name="actionShow_Files"/>
     <addaction name="actionShow_Snapshot"/>
    </widget>
    <widget class="QMenu" name="menuHelp">
@@ -662,6 +677,14 @@
    </property>
    <property name="text">
     <string>Show Documents</string>
+   </property>
+  </action>
+  <action name="actionShow_Files">
+   <property name="checkable">
+    <bool>true</bool>
+   </property>
+   <property name="text">
+    <string>Show Files</string>
    </property>
   </action>
   <action name="actionShow_Categories">

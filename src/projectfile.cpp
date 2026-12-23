@@ -254,6 +254,7 @@ void MainWindow::loadProjectFile(const QString &fileName)
     m_wildcardDefines.clear();
     m_libraryDefinePaths.clear();
     clearLoadedPdks();
+    m_userLibraryGroups.clear();
     m_projectFileComments = collectProjectFileComments(fileName);
 
     const QDir projectDir = QFileInfo(fileName).absoluteDir();
@@ -438,8 +439,13 @@ void MainWindow::loadProjectFile(const QString &fileName)
         }
     }
 
+    for (const LibGroup &group : data.groups) {
+        m_userLibraryGroups.append(qMakePair(group.name, group.libraries));
+    }
+
     loadLibraries();
     applyPdkTreeGrouping();
+    applyUserLibraryGroups();
 
     if (!selectedLib.isEmpty()) {
         for (int i = 0; i < m_ui->treeLibs->topLevelItemCount(); ++i) {
@@ -1056,6 +1062,30 @@ bool MainWindow::saveProjectEntriesToFile(const QString &fileName,
                 << toLibStringLiteral(attach.second)
                 << ");\n";
         }
+    }
+
+    bool wroteGroupHeader = false;
+    for (int i = 0; i < m_ui->treeLibs->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = m_ui->treeLibs->topLevelItem(i);
+        if (!item || item->childCount() < 2) {
+            continue;
+        }
+        if (item->data(0, RoleType).toInt() == ItemPdkRoot) {
+            continue;
+        }
+        if (!wroteGroupHeader) {
+            out << '\n';
+            wroteGroupHeader = true;
+        }
+        out << "group(" << toLibStringLiteral(item->text(0));
+        for (int j = 0; j < item->childCount(); ++j) {
+            QTreeWidgetItem *child = item->child(j);
+            if (!child || child->text(0).trimmed().isEmpty()) {
+                continue;
+            }
+            out << ", " << toLibStringLiteral(child->text(0));
+        }
+        out << ");\n";
     }
 
     file.close();

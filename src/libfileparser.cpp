@@ -17,6 +17,7 @@ void LibFileParser::clear()
     m_data.includes.clear();
     m_data.attaches.clear();
     m_data.pdks.clear();
+    m_data.groups.clear();
     m_errorString.clear();
     m_activeFiles.clear();
     m_parsedFiles.clear();
@@ -199,6 +200,10 @@ bool LibFileParser::parseStatement(const Statement& stmt, const QString& fileNam
 
     if(funcName == "pdk") {
         return parsePdkCall(argsText, fileName, stmt.lineNumber);
+    }
+
+    if(funcName == "group") {
+        return parseGroupCall(argsText, fileName, stmt.lineNumber);
     }
 
     setError(fileName, stmt.lineNumber,
@@ -492,6 +497,62 @@ bool LibFileParser::parsePdkCall(const QString& argsText,
     pdk.sourceFile = fileName;
     pdk.sourceLine = lineNumber;
     m_data.pdks.append(pdk);
+    return true;
+}
+
+/*!******************************************************************************************************************
+ * \brief Parses group(name, lib1, lib2, ...) — user library group.
+ *******************************************************************************************************************/
+bool LibFileParser::parseGroupCall(const QString& argsText,
+                                   const QString& fileName,
+                                   int lineNumber)
+{
+    const QStringList args = splitTopLevel(argsText, ',');
+    if(args.size() < 3) {
+        setError(fileName, lineNumber,
+                 QString("group() expects a group name and at least two libraries, got %1.")
+                     .arg(args.size()));
+        return false;
+    }
+
+    QString groupName;
+    if(!parseStringLiteral(args.at(0).trimmed(), groupName)) {
+        setError(fileName, lineNumber,
+                 QString("group() first argument must be a string literal (group name)."));
+        return false;
+    }
+    groupName = groupName.trimmed();
+    if(groupName.isEmpty()) {
+        setError(fileName, lineNumber, QString("group() name must not be empty."));
+        return false;
+    }
+
+    QStringList libraries;
+    for(int i = 1; i < args.size(); ++i) {
+        QString libName;
+        if(!parseStringLiteral(args.at(i).trimmed(), libName)) {
+            setError(fileName, lineNumber,
+                     QString("group() library names must be string literals."));
+            return false;
+        }
+        libName = libName.trimmed();
+        if(libName.isEmpty() || libraries.contains(libName)) {
+            continue;
+        }
+        libraries << libName;
+    }
+    if(libraries.size() < 2) {
+        setError(fileName, lineNumber,
+                 QString("group() needs at least two distinct library names."));
+        return false;
+    }
+
+    LibGroup group;
+    group.name = groupName;
+    group.libraries = libraries;
+    group.sourceFile = fileName;
+    group.sourceLine = lineNumber;
+    m_data.groups.append(group);
     return true;
 }
 

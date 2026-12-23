@@ -123,13 +123,13 @@ DOOR helps to organize libraries and cell views in a design project:
 
 Example of project file:
 
-  GROUP Text test1 test2  
-  PROJECT test1 ~/test1
-  PROJECT test2 ~/test2   
+  define("test1", "~/test1");
+  define("test2", "~/test2");
+  group("Text", "test1", "test2");
   
  Where 
- - GROUP is used to unite libraries (if desiered).
- - PROJECT specifies name of the library and its location.
+ - group() unites libraries in the Projects tree.
+ - define() specifies the library name and its location.
 
 ### Building requirements
 - GCC 8+ / MinGW-w64 (CI uses MinGW 8.1, 64-bit)

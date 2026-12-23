@@ -102,7 +102,9 @@ class MainWindow : public QMainWindow
         RoleDocumentPath         = Qt::UserRole + 6,    /*!< Absolute path to document (pdf/txt/etc). */
         RoleCorePath             = Qt::UserRole + 7,    /*!< Absolute path to ROOM (.room) file. */
         RoleEmSetupPath          = Qt::UserRole + 8,    /*!< Absolute path to <cell>.emsetup/ folder. */
-        RolePdkPath              = Qt::UserRole + 9     /*!< Absolute PDK root for ItemPdkRoot. */
+        RolePdkPath              = Qt::UserRole + 9,    /*!< Absolute PDK root for ItemPdkRoot. */
+        RoleLibraryName          = Qt::UserRole + 10,   /*!< Physical library for a combined-group cell/category. */
+        RoleFilePath             = Qt::UserRole + 11    /*!< Absolute path of a Show Files entry. */
     };
 
     /*!
@@ -116,7 +118,8 @@ class MainWindow : public QMainWindow
         ItemViewCore             = 5,                   /*!< "core" view root node. */
         ItemViewEmSetup          = 6,                   /*!< "emsetup" folder view root. */
         ItemEmSetupVariant       = 7,                   /*!< Variant under emsetup (e.g. nominal). */
-        ItemPdkRoot              = 8                    /*!< Expandable PDK node in Projects tree. */
+        ItemPdkRoot              = 8,                   /*!< Expandable PDK node in Projects tree. */
+        ItemUserGroup            = 9                    /*!< User library group in Projects tree. */
     };
 
 public:
@@ -347,6 +350,18 @@ private slots:
     void                                showHierarchyWalkDialog();
     void                                showCopyWizardDialog();
     void                                showChangeReferencesDialog();
+    void                                showDeleteByViewDialog();
+    void                                populateCombinedLibraryGroup(const QString &groupName);
+    void                                applyUserLibraryGroups();
+    void                                refreshShowFiles();
+    void                                showFilesMenu(const QPoint &pos);
+    bool                                nameMatchesListFilter(const QString &name, const QString &filter) const;
+    QStringList                         listNonViewFiles(const QString &library, const QString &cell) const;
+    bool                                lmDeleteByView(const QString &library,
+                                                       const QString &cellFilter,
+                                                       const QString &viewFilter,
+                                                       bool deleteFiles,
+                                                       QString *errorOut);
     /*! Replay \i command lines from a door.log snapshot. Stops on the first error. */
     bool                                replaySessionLog(const QString &path, QString *errorOut);
 
@@ -440,6 +455,7 @@ private slots:
     void                                on_actionExit_triggered();
     void                                on_actionShow_Categories_toggled(bool);
     void                                on_actionShow_Documents_toggled(bool);
+    void                                on_actionShow_Files_toggled(bool);
     void                                on_actionShow_Snapshot_toggled(bool);
     void                                on_actionShow_Messages_toggled(bool);
     void                                on_actionShow_Command_Line_toggled(bool);
@@ -895,6 +911,7 @@ private:
     QTimer                              *m_coreLockPollTimer = nullptr;    /*!< Periodic stale-lock cleanup (WSL PID checks). */
     QList<QPair<QString, QString>>      m_wildcardDefines;               /*!< define() entries using trailing /* wildcards. */
     QList<DoorPdkInfo>                  m_loadedPdks;                    /*!< PDK roots from pdk() / Add PDK. */
+    QList<QPair<QString, QStringList>>  m_userLibraryGroups;             /*!< group() entries loaded from .projects. */
     QStringList                         m_projectFileComments;           /*!< User `#` comment lines kept across project save. */
     QHash<QString, QString>             m_libraryDefinePaths;            /*!< Original define() paths, including ../ relatives. */
 

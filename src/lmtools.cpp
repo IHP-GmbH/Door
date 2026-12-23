@@ -1,4 +1,5 @@
 #include "mainwindow.h"
+#include "libman_test_mode.h"
 #include "property.h"
 #include "sessionlog.h"
 #include "ui_mainwindow.h"
@@ -22,11 +23,14 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMap>
+#include <QMenu>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTextStream>
+#include <QTreeWidget>
 #include <QTreeWidgetItem>
 #include <QVector>
 #include <QVBoxLayout>
@@ -1112,4 +1116,403 @@ void MainWindow::showChangeReferencesDialog()
     }
     QString err;
     lmChangeReferences(library, fromCell->text().trimmed(), toCell->text().trimmed(), &err);
+}
+
+bool MainWindow::nameMatchesListFilter(const QString &name, const QString &filter) const
+{
+    const QString pattern = filter.trimmed();
+    if (pattern.isEmpty()) {
+        return true;
+    }
+    if (pattern.contains(QLatin1Char('*')) || pattern.contains(QLatin1Char('?'))) {
+        const QRegularExpression re(QRegularExpression::wildcardToRegularExpression(pattern),
+                                    QRegularExpression::CaseInsensitiveOption);
+        return re.match(name).hasMatch();
+    }
+    return name.contains(pattern, Qt::CaseInsensitive);
+}
+
+void MainWindow::applyUserLibraryGroups()
+{
+    if (m_userLibraryGroups.isEmpty()) {
+        return;
+    }
+    QMap<QString, QStringList> combined;
+    for (const QPair<QString, QStringList> &group : m_userLibraryGroups) {
+        combined.insert(group.first, group.second);
+    }
+    loadCombinedLibs(combined);
+    for (int i = 0; i < m_ui->treeLibs->topLevelItemCount(); ++i) {
+        QTreeWidgetItem *item = m_ui->treeLibs->topLevelItem(i);
+        if (!item || item->childCount() == 0) {
+            continue;
+        }
+        if (item->data(0, RoleType).toInt() == ItemPdkRoot) {
+            continue;
+        }
+        if (combined.contains(item->text(0))) {
+            item->setData(0, RoleType, ItemUserGroup);
+            item->setExpanded(true);
+        }
+    }
+}
+
+void MainWindow::populateCombinedLibraryGroup(const QString &groupName)
+{
+    QTreeWidgetItem *groupItem = getTreeItemByName(groupName);
+    if (!groupItem || groupItem->childCount() == 0) {
+        clearLibrarySelectionDependentViews();
+        return;
+    }
+
+    m_ui->listGroups->clear();
+    m_ui->listViews->clear();
+    m_ui->listCategories->clear();
+    m_ui->listDocumentation->clear();
+    if (m_ui->listFiles) {
+        m_ui->listFiles->clear();
+    }
+
+    QMap<QString, int> cellCounts;
+    QMap<QString, int> categoryCounts;
+    QVector<QPair<QString, QString>> cells;
+    QVector<QPair<QString, QString>> categories;
+    for (int i = 0; i < groupItem->childCount(); ++i) {
+        QTreeWidgetItem *child = groupItem->child(i);
+        if (!child) {
+            continue;
+        }
+        const QString libName = child->text(0);
+        const QStringList libCells = getCurrentGroups(libName);
+        for (const QString &cell : libCells) {
+            cells.append(qMakePair(libName, cell));
+            cellCounts[cell] = cellCounts.value(cell) + 1;
+        }
+        const QString libPath = getLibraryPath(libName);
+        QDir catDir(libPath);
+        const QStringList catFiles = catDir.entryList(QStringList() << QStringLiteral("*.group"), QDir::Files);
+        for (const QString &catFile : catFiles) {
+            const QString catName = QFileInfo(catFile).completeBaseName();
+            categories.append(qMakePair(libName, catName));
+            categoryCounts[catName] = categoryCounts.value(catName) + 1;
+        }
+    }
+
+    m_ui->listDocumentation->clear();
+    if (!libmanAutomatedTestRun()) {
+        for (int i = 0; i < groupItem->childCount(); ++i) {
+            QTreeWidgetItem *child = groupItem->child(i);
+            if (!child) {
+                continue;
+            }
+            const QStringList docs = findLibraryDocuments(getLibraryPath(child->text(0)));
+            for (const QString &absPath : docs) {
+                QTreeWidgetItem *docItem = new QTreeWidgetItem;
+                docItem->setText(0, QFileInfo(absPath).fileName()
+                                         + QStringLiteral(" (") + child->text(0) + QLatin1Char(')'));
+                docItem->setToolTip(0, absPath);
+                docItem->setData(0, RoleDocumentPath, absPath);
+                m_ui->listDocumentation->addTopLevelItem(docItem);
+            }
+        }
+    }
+
+    for (const QPair<QString, QString> &entry : cells) {
+        QListWidgetItem *item = new QListWidgetItem;
+        const QString display = cellCounts.value(entry.second) > 1
+            ? entry.second + QStringLiteral(" (") + entry.first + QLatin1Char(')')
+            : entry.second;
+        item->setText(display);
+        item->setData(Qt::UserRole, entry.second);
+        item->setData(Qt::UserRole + 1, entry.first);
+        item->setFlags(item->flags() | Qt::ItemIsEditable);
+        m_ui->listGroups->addItem(item);
+    }
+    m_ui->listGroups->sortItems();
+
+    for (const QPair<QString, QString> &entry : categories) {
+        QTreeWidgetItem *item = new QTreeWidgetItem;
+        const QString display = categoryCounts.value(entry.second) > 1
+            ? entry.second + QStringLiteral(" (") + entry.first + QLatin1Char(')')
+            : entry.second;
+        item->setText(0, display);
+        item->setData(0, RoleCellName, entry.second);
+        item->setData(0, RoleLibraryName, entry.first);
+        m_ui->listCategories->addTopLevelItem(item);
+    }
+    m_ui->listCategories->sortByColumn(0, Qt::AscendingOrder);
+    refreshShowFiles();
+    updateLibraryActionStates();
+}
+
+QStringList MainWindow::listNonViewFiles(const QString &library, const QString &cell) const
+{
+    QStringList files;
+    const QString libPath = getLibraryPath(library);
+    if (libPath.isEmpty() || !QFileInfo(libPath).isDir()) {
+        return files;
+    }
+
+    QSet<QString> viewPaths;
+    const QStringList cells = cell.trimmed().isEmpty()
+        ? discoverCellNamesFromDisk(library)
+        : QStringList() << cell.trimmed();
+    auto addViews = [&](const QString &cellName) {
+        const QStringList views = discoverViewNamesFromDisk(library, cellName);
+        for (const QString &view : views) {
+            const QString path = getViewPath(library, cellName, view);
+            if (!path.isEmpty()) {
+                viewPaths.insert(QDir::fromNativeSeparators(QFileInfo(path).absoluteFilePath()).toLower());
+            }
+        }
+    };
+    if (cell.trimmed().isEmpty()) {
+        for (const QString &cellName : cells) {
+            addViews(cellName);
+        }
+    } else {
+        addViews(cell.trimmed());
+    }
+
+    QStringList supported = collectSupportedViewSuffixes();
+    for (QString &view : supported) {
+        view = view.trimmed().toLower();
+    }
+    supported.removeAll(QString());
+
+    auto considerDir = [&](const QString &dirPath) {
+        QDir dir(dirPath);
+        const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::NoDotAndDotDot);
+        for (const QFileInfo &fi : entries) {
+            const QString suffix = fi.suffix().toLower();
+            if (suffix == QLatin1String("group")
+                || suffix == QLatin1String("pdf")
+                || suffix == QLatin1String("htm")
+                || suffix == QLatin1String("html")
+                || suffix == QLatin1String("md")) {
+                continue;
+            }
+            const QString abs = QDir::fromNativeSeparators(fi.absoluteFilePath());
+            if (viewPaths.contains(abs.toLower())) {
+                continue;
+            }
+            QString viewName;
+            QString cellName;
+            if (resolveCellViewFromPath(fi.absoluteFilePath(), &cellName, &viewName)
+                && supported.contains(viewName.trimmed().toLower())) {
+                continue;
+            }
+            files << QDir::toNativeSeparators(fi.absoluteFilePath());
+        }
+    };
+
+    if (cell.trimmed().isEmpty()) {
+        considerDir(libPath);
+    } else {
+        const QString cellDir = QDir(libPath).filePath(cell.trimmed());
+        if (QFileInfo(cellDir).isDir()) {
+            considerDir(cellDir);
+        } else {
+            considerDir(libPath);
+        }
+    }
+    files.sort(Qt::CaseInsensitive);
+    return files;
+}
+
+void MainWindow::refreshShowFiles()
+{
+    if (!m_ui || !m_ui->listFiles) {
+        return;
+    }
+    m_ui->listFiles->clear();
+    const QString library = getCurrentLibraryName();
+    if (library.isEmpty()) {
+        return;
+    }
+    const QStringList files = listNonViewFiles(library, getCurrentGroupName());
+    for (const QString &path : files) {
+        QListWidgetItem *item = new QListWidgetItem(QFileInfo(path).fileName());
+        item->setData(Qt::UserRole, path);
+        item->setToolTip(path);
+        m_ui->listFiles->addItem(item);
+    }
+}
+
+void MainWindow::showFilesMenu(const QPoint &pos)
+{
+    QListWidgetItem *item = m_ui->listFiles->itemAt(pos);
+    if (!item) {
+        return;
+    }
+    m_ui->listFiles->setCurrentItem(item);
+    const QString path = item->data(Qt::UserRole).toString();
+    QMenu menu(this);
+    QAction *infoAct = menu.addAction(tr("Info"));
+    QAction *copyAct = menu.addAction(tr("Copy"));
+    QAction *renameAct = menu.addAction(tr("Rename"));
+    QAction *deleteAct = menu.addAction(tr("Delete"));
+    QAction *chosen = menu.exec(m_ui->listFiles->mapToGlobal(pos));
+    if (!chosen) {
+        return;
+    }
+    const QString library = getCurrentLibraryName();
+    if (chosen != infoAct && refuseIfPdkLibraryLocked(library)) {
+        return;
+    }
+    if (chosen == infoAct) {
+        const QFileInfo fi(path);
+        info(tr("File '%1'\nPath: %2\nSize: %3 bytes")
+                 .arg(fi.fileName(), QDir::toNativeSeparators(path))
+                 .arg(fi.size()),
+             false);
+        return;
+    }
+    if (chosen == copyAct) {
+        const QString dest = generateCopyName(QFileInfo(path).completeBaseName(),
+                                              QFileInfo(path).absolutePath(),
+                                              QFileInfo(path).suffix().isEmpty()
+                                                  ? QString()
+                                                  : QLatin1Char('.') + QFileInfo(path).suffix());
+        if (!QFile::copy(path, dest)) {
+            error(tr("Failed to copy:\n%1").arg(path), false);
+            return;
+        }
+        info(tr("Copied file to '%1'.").arg(QDir::toNativeSeparators(dest)), false);
+        refreshShowFiles();
+        return;
+    }
+    if (chosen == renameAct) {
+        bool ok = false;
+        const QString newName = QInputDialog::getText(this, tr("Rename File"), tr("New name:"),
+                                                      QLineEdit::Normal, QFileInfo(path).fileName(), &ok).trimmed();
+        if (!ok || newName.isEmpty() || newName == QFileInfo(path).fileName()) {
+            return;
+        }
+        const QString dest = QDir(QFileInfo(path).absolutePath()).filePath(newName);
+        if (QFileInfo::exists(dest) || !QFile::rename(path, dest)) {
+            error(tr("Failed to rename:\n%1").arg(path), false);
+            return;
+        }
+        refreshShowFiles();
+        return;
+    }
+    if (chosen == deleteAct) {
+        if (QMessageBox::question(this, tr("Delete File"),
+                                  tr("Delete '%1'?").arg(QFileInfo(path).fileName()))
+            != QMessageBox::Yes) {
+            return;
+        }
+        if (!QFile::remove(path)) {
+            error(tr("Failed to delete:\n%1").arg(path), false);
+            return;
+        }
+        refreshShowFiles();
+    }
+}
+
+bool MainWindow::lmDeleteByView(const QString &library,
+                                const QString &cellFilter,
+                                const QString &viewFilter,
+                                bool deleteFiles,
+                                QString *errorOut)
+{
+    if (library.isEmpty()) {
+        return lmFail(errorOut, tr("delete_by_view() needs a library."));
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+
+    QStringList matches;
+    const QStringList cells = discoverCellNamesFromDisk(library);
+    for (const QString &cell : cells) {
+        if (!nameMatchesListFilter(cell, cellFilter)) {
+            continue;
+        }
+        const QStringList views = discoverViewNamesFromDisk(library, cell);
+        for (const QString &view : views) {
+            if (!nameMatchesListFilter(view, viewFilter)) {
+                continue;
+            }
+            matches << cell + QLatin1Char('/') + view;
+        }
+    }
+    if (matches.isEmpty()) {
+        return lmFail(errorOut, tr("delete_by_view() found no matching views."));
+    }
+
+    const bool wasConsole = m_lmCommandFromConsole;
+    m_lmCommandFromConsole = true;
+    for (const QString &line : matches) {
+        const QStringList parts = line.split(QLatin1Char('/'));
+        if (parts.size() < 2) {
+            continue;
+        }
+        if (!lmDeleteView(library, parts.at(0), parts.at(1), deleteFiles, errorOut)) {
+            m_lmCommandFromConsole = wasConsole;
+            return false;
+        }
+    }
+    m_lmCommandFromConsole = wasConsole;
+    if (getCurrentLibraryName() == library) {
+        loadGroups(library);
+    }
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("delete_by_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(library),
+                              SessionLog::pyQuote(cellFilter),
+                              SessionLog::pyQuote(viewFilter)));
+    }
+    info(tr("Deleted %1 view(s) in '%2'.").arg(matches.size()).arg(library), false);
+    return true;
+}
+
+void MainWindow::showDeleteByViewDialog()
+{
+    const QString library = getCurrentLibraryName();
+    if (library.isEmpty()) {
+        error(tr("Select a library first."), false);
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Delete By View"));
+    auto *form = new QFormLayout(&dialog);
+    auto *cellFilter = new QLineEdit(&dialog);
+    auto *viewFilter = new QLineEdit(&dialog);
+    auto *preview = new QListWidget(&dialog);
+    form->addRow(tr("Cell filter"), cellFilter);
+    form->addRow(tr("View filter"), viewFilter);
+    form->addRow(tr("Preview"), preview);
+    auto refreshPreview = [&]() {
+        preview->clear();
+        const QStringList cells = discoverCellNamesFromDisk(library);
+        for (const QString &cell : cells) {
+            if (!nameMatchesListFilter(cell, cellFilter->text())) {
+                continue;
+            }
+            const QStringList views = discoverViewNamesFromDisk(library, cell);
+            for (const QString &view : views) {
+                if (!nameMatchesListFilter(view, viewFilter->text())) {
+                    continue;
+                }
+                preview->addItem(cell + QLatin1Char('/') + view);
+            }
+        }
+    };
+    connect(cellFilter, &QLineEdit::textChanged, &dialog, refreshPreview);
+    connect(viewFilter, &QLineEdit::textChanged, &dialog, refreshPreview);
+    refreshPreview();
+    auto *box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    form->addRow(box);
+    connect(box, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    QString err;
+    lmDeleteByView(library, cellFilter->text().trimmed(), viewFilter->text().trimmed(), true, &err);
 }

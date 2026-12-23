@@ -437,6 +437,68 @@ public:
     {
         return w->getCurrentProjectEntries();
     }
+
+    static QTreeWidget *libraryTree(MainWindow *w)
+    {
+        return w->m_ui->treeLibs;
+    }
+
+    static QListWidget *cellList(MainWindow *w)
+    {
+        return w->m_ui->listGroups;
+    }
+
+    static QListWidget *fileList(MainWindow *w)
+    {
+        return w->m_ui->listFiles;
+    }
+
+    static void populateCombinedLibraryGroup(MainWindow *w, const QString &groupName)
+    {
+        w->populateCombinedLibraryGroup(groupName);
+    }
+
+    static void refreshShowFiles(MainWindow *w)
+    {
+        w->refreshShowFiles();
+    }
+
+    static QStringList listNonViewFiles(MainWindow *w, const QString &library, const QString &cell)
+    {
+        return w->listNonViewFiles(library, cell);
+    }
+
+    static void filterCells(MainWindow *w, const QString &filter)
+    {
+        w->m_ui->txtCellSearch->setText(filter);
+        w->on_txtCellSearch_textEdited(filter);
+    }
+
+    static void selectLibrary(MainWindow *w, const QString &library)
+    {
+        QTreeWidgetItem *item = w->getTreeItemByName(library);
+        if (!item) {
+            return;
+        }
+        w->m_ui->treeLibs->setCurrentItem(item);
+        w->populateLibraryBrowser(library);
+    }
+
+    static void selectCell(MainWindow *w, const QString &cell)
+    {
+        for (int i = 0; i < w->m_ui->listGroups->count(); ++i) {
+            QListWidgetItem *item = w->m_ui->listGroups->item(i);
+            if (!item) {
+                continue;
+            }
+            const QString stored = item->data(Qt::UserRole).toString();
+            if (item->text() == cell || stored == cell) {
+                w->m_ui->listGroups->setCurrentItem(item);
+                w->on_listGroups_itemClicked(item);
+                return;
+            }
+        }
+    }
 };
 
 #endif // MAINWINDOW_TEST_HOOKS_H

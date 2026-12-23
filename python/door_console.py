@@ -260,6 +260,17 @@ def change_references(library, from_cell, to_cell):
     )
 
 
+def delete_by_view(library, cell_filter="", view_filter="", delete_files=True):
+    """Delete views in library whose cell and view names match the filters."""
+    return _lm_call(
+        "delete_by_view",
+        library=str(library),
+        cell_filter=str(cell_filter or ""),
+        view_filter=str(view_filter or ""),
+        delete_files=bool(delete_files),
+    )
+
+
 def get_path():
     """
     Path of the current DOOR selection, with forward slashes.
@@ -305,6 +316,7 @@ g["category_delete"] = category_delete
 g["hierarchy_walk"] = hierarchy_walk
 g["copy_wizard"] = copy_wizard
 g["change_references"] = change_references
+g["delete_by_view"] = delete_by_view
 
 sys.stdout.flush()
 sys.stderr.flush()

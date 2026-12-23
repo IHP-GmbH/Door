@@ -458,10 +458,15 @@ MainWindow::MainWindow(const QString &projFile, const QString &runDir, QWidget *
 
     m_ui->groupCats->setVisible(false);
     m_ui->groupDocs->setVisible(false);
+    m_ui->groupFiles->setVisible(false);
     m_ui->groupSnapshot->setVisible(false);
     m_ui->actionShow_Documents->setChecked(false);
     m_ui->actionShow_Categories->setChecked(false);
+    m_ui->actionShow_Files->setChecked(false);
     m_ui->actionShow_Snapshot->setChecked(false);
+    m_ui->listFiles->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(m_ui->listFiles, &QListWidget::customContextMenuRequested,
+            this, &MainWindow::showFilesMenu);
     m_ui->splitterView->setStretchFactor(0, 2);
     m_ui->splitterView->setStretchFactor(1, 1);
 
@@ -631,6 +636,7 @@ void MainWindow::closeEvent(QCloseEvent *event)
     settings.setValue("WindowState", saveState());
     settings.setValue("ShowDocuments", m_ui->groupDocs->isVisible());
     settings.setValue("ShowCategories", m_ui->groupCats->isVisible());
+    settings.setValue("ShowFiles", m_ui->groupFiles->isVisible());
     settings.setValue("ShowSnapshot", m_ui->groupSnapshot->isVisible());
     settings.setValue("ShowMessages", m_ui->actionShow_Messages->isChecked());
     settings.setValue("ShowCommandLine", m_ui->actionShow_Command_Line->isChecked());
@@ -776,9 +782,11 @@ void MainWindow::loadSettings()
 
     m_ui->groupDocs->setVisible(settings.value("ShowDocuments", false).toBool());
     m_ui->groupCats->setVisible(settings.value("ShowCategories", false).toBool());
+    m_ui->groupFiles->setVisible(settings.value("ShowFiles", false).toBool());
     m_ui->groupSnapshot->setVisible(settings.value("ShowSnapshot", false).toBool());
     m_ui->actionShow_Documents->setChecked(settings.value("ShowDocuments", false).toBool());
     m_ui->actionShow_Categories->setChecked(settings.value("ShowCategories", false).toBool());
+    m_ui->actionShow_Files->setChecked(settings.value("ShowFiles", false).toBool());
     m_ui->actionShow_Snapshot->setChecked(settings.value("ShowSnapshot", false).toBool());
     m_ui->actionShow_Messages->setChecked(settings.value("ShowMessages", true).toBool());
     m_ui->actionShow_Command_Line->setChecked(settings.value("ShowCommandLine", true).toBool());
@@ -2337,6 +2345,11 @@ QString MainWindow::getCurrentCategoryName() const
         return catName;
     }
 
+    const QString stored = catId->data(0, RoleCellName).toString().trimmed();
+    if(!stored.isEmpty()) {
+        return stored;
+    }
+
     if(catId->text(0).isEmpty()) {
         return catName;
     }
@@ -2363,7 +2376,28 @@ QString MainWindow::getCurrentLibraryName() const
         return projName;
     }
 
-    if(projId->text(0).isEmpty() || projId->childCount() > 0) {
+    if(projId->text(0).isEmpty()) {
+        return projName;
+    }
+
+    if(projId->childCount() > 0) {
+        if(projId->data(0, RoleType).toInt() == ItemPdkRoot) {
+            return projName;
+        }
+        const QList<QListWidgetItem *> cells = m_ui->listGroups->selectedItems();
+        if(!cells.isEmpty() && cells.first()) {
+            const QString fromCell = cells.first()->data(Qt::UserRole + 1).toString().trimmed();
+            if(!fromCell.isEmpty()) {
+                return fromCell;
+            }
+        }
+        const QList<QTreeWidgetItem *> cats = m_ui->listCategories->selectedItems();
+        if(!cats.isEmpty() && cats.first()) {
+            const QString fromCat = cats.first()->data(0, RoleLibraryName).toString().trimmed();
+            if(!fromCat.isEmpty()) {
+                return fromCat;
+            }
+        }
         return projName;
     }
 
@@ -2389,8 +2423,10 @@ QStringList MainWindow::registeredLibraryNames() const
         if (!item) {
             continue;
         }
-        // PDK group nodes are not attachable tech libraries (use child libs / PDK name via pdk()).
-        if (item->data(0, RoleType).toInt() == ItemPdkRoot) {
+        // PDK and user group nodes are not libraries.
+        if (item->data(0, RoleType).toInt() == ItemPdkRoot
+            || item->data(0, RoleType).toInt() == ItemUserGroup
+            || item->childCount() > 0) {
             continue;
         }
         const QString libraryName = item->text(0).trimmed();
@@ -2424,7 +2460,8 @@ QString MainWindow::getCurrentGroupName() const
         return groupName;
     }
 
-    groupName = groupId->text();
+    const QString stored = groupId->data(Qt::UserRole).toString().trimmed();
+    groupName = stored.isEmpty() ? groupId->text() : stored;
 
     return groupName;
 }
@@ -2493,17 +2530,7 @@ QString MainWindow::getCurrentGroupPath(const QString &viewName, bool toBeCreate
  **********************************************************************************************************************/
 QString MainWindow::getCurrentLibraryPath() const
 {
-    QList<QTreeWidgetItem*> libItems = m_ui->treeLibs->selectedItems();
-    if(!libItems.count()) {
-        return QString();
-    }
-
-    QTreeWidgetItem *libItem = libItems.first();
-    if(!libItem) {
-        return QString();
-    }
-
-    return getLibraryPath(libItem->text(0));
+    return getLibraryPath(getCurrentLibraryName());
 }
 
 QString MainWindow::selectedCommandLinePath() const
@@ -2847,6 +2874,9 @@ void MainWindow::clearLibrarySelectionDependentViews()
     m_ui->listViews->clear();
     m_ui->listDocumentation->clear();
     m_ui->listCategories->clear();
+    if (m_ui->listFiles) {
+        m_ui->listFiles->clear();
+    }
 
     updateLibraryActionStates();
     refreshSnapshot();
@@ -2904,6 +2934,10 @@ void MainWindow::on_treeLibs_itemSelectionChanged()
     }
 
     if(item->childCount()) {
+        if(item->data(0, RoleType).toInt() == ItemUserGroup) {
+            populateCombinedLibraryGroup(item->text(0));
+            return;
+        }
         clearLibrarySelectionDependentViews();
         return;
     }
@@ -2932,7 +2966,10 @@ void MainWindow::loadCategories(const QString &libPath)
     QStringList fileList = catDir.entryList();
     foreach(QString catName, fileList) {
         QTreeWidgetItem *catItem = new QTreeWidgetItem;
-        catItem->setText(0, QFileInfo(catName).completeBaseName());
+        const QString categoryName = QFileInfo(catName).completeBaseName();
+        catItem->setText(0, categoryName);
+        catItem->setData(0, RoleCellName, categoryName);
+        catItem->setData(0, RoleLibraryName, getCurrentLibraryName());
         m_ui->listCategories->addTopLevelItem(catItem);
     }
 
@@ -2962,11 +2999,14 @@ void MainWindow::loadGroups(const QString &libName)
     foreach(const QString &groupName, groups) {
         QListWidgetItem *groupItem = new QListWidgetItem;
         groupItem->setText(groupName);
+        groupItem->setData(Qt::UserRole, groupName);
+        groupItem->setData(Qt::UserRole + 1, libName);
         groupItem->setFlags(groupItem->flags() | Qt::ItemIsEditable);
         m_ui->listGroups->addItem(groupItem);
     }
 
     m_ui->listGroups->sortItems();
+    refreshShowFiles();
     refreshSnapshot();
 }
 
@@ -3090,6 +3130,7 @@ void MainWindow::populateLibraryBrowser(const QString &libName)
     const QString libPath = getLibraryPath(libName);
     loadDocuments(libPath);
     loadCategories(libPath);
+    refreshShowFiles();
     updateLibraryActionStates();
 }
 
@@ -3145,6 +3186,9 @@ void MainWindow::on_treeLibs_itemClicked(QTreeWidgetItem *item, int)
     }
 
     if(item->childCount()) {
+        if(item->data(0, RoleType).toInt() == ItemUserGroup) {
+            populateCombinedLibraryGroup(item->text(0));
+        }
         return;
     }
 
@@ -3192,9 +3236,12 @@ void MainWindow::on_listGroups_itemClicked(QListWidgetItem *item)
         return;
     }
 
-    m_ui->txtCellSearch->setText(item->text());
+    const QString cellName = getCurrentGroupName();
+    const QString libName = getCurrentLibraryName();
+    m_ui->txtCellSearch->setText(cellName);
 
-    loadViews(libItem->text(0), item->text());
+    loadViews(libName, cellName);
+    refreshShowFiles();
 
     updateLibraryActionStates();
 }
@@ -3679,7 +3726,7 @@ bool MainWindow::filterViewsTreeItemNoPopulate(QTreeWidgetItem *item, const QStr
         return false;
     }
 
-    const bool match = filter.isEmpty() || item->text(0).contains(filter, Qt::CaseInsensitive);
+    const bool match = filter.isEmpty() || nameMatchesListFilter(item->text(0), filter);
 
     bool childMatch = false;
     for (int i = 0; i < item->childCount(); ++i) {
@@ -3725,10 +3772,15 @@ void MainWindow::on_listCategories_itemClicked(QTreeWidgetItem *item)
 
     m_itemText = item->text(0);
 
-    QString libPath = getCurrentLibraryPath();
-    QStringList groups = readLibraryCategories(libPath, item->text(0));
+    const QString categoryName = getCurrentCategoryName();
+    QString libName = item->data(0, RoleLibraryName).toString().trimmed();
+    if(libName.isEmpty()) {
+        libName = getCurrentLibraryName();
+    }
+    QString libPath = getLibraryPath(libName);
+    QStringList groups = readLibraryCategories(libPath, categoryName);
 
-    m_ui->txtCatSearch->setText(item->text(0));
+    m_ui->txtCatSearch->setText(categoryName);
 
     m_ui->listGroups->clear();
     m_ui->listViews->clear();
@@ -3736,6 +3788,8 @@ void MainWindow::on_listCategories_itemClicked(QTreeWidgetItem *item)
     foreach(const QString &groupName, groups) {
         QListWidgetItem *groupItem = new QListWidgetItem;
         groupItem->setText(groupName);
+        groupItem->setData(Qt::UserRole, groupName);
+        groupItem->setData(Qt::UserRole + 1, libName);
         groupItem->setFlags(groupItem->flags() | Qt::ItemIsEditable);
         m_ui->listGroups->addItem(groupItem);
     }
@@ -3885,6 +3939,14 @@ void MainWindow::on_actionShow_Categories_toggled(bool state)
 void MainWindow::on_actionShow_Documents_toggled(bool state)
 {
     m_ui->groupDocs->setVisible(state);
+}
+
+void MainWindow::on_actionShow_Files_toggled(bool state)
+{
+    m_ui->groupFiles->setVisible(state);
+    if (state) {
+        refreshShowFiles();
+    }
 }
 
 void MainWindow::on_actionShow_Snapshot_toggled(bool state)
@@ -6064,7 +6126,8 @@ void MainWindow::refreshPythonCompleter()
         QStringLiteral("category_create"), QStringLiteral("category_set_cells"),
         QStringLiteral("category_rename"), QStringLiteral("category_delete"),
         QStringLiteral("hierarchy_walk"), QStringLiteral("copy_wizard"),
-        QStringLiteral("change_references"), QStringLiteral("import"), QStringLiteral("from"),
+        QStringLiteral("change_references"), QStringLiteral("delete_by_view"),
+        QStringLiteral("import"), QStringLiteral("from"),
         QStringLiteral("print"), QStringLiteral("True"), QStringLiteral("False"),
         QStringLiteral("None"), QStringLiteral("with"), QStringLiteral("as"),
         QStringLiteral("for"), QStringLiteral("in"), QStringLiteral("if"),
@@ -6220,7 +6283,7 @@ QStringList MainWindow::pythonCompletionSource(bool afterDot, const QString &rec
             QStringLiteral("category_create"), QStringLiteral("category_set_cells"),
             QStringLiteral("category_rename"), QStringLiteral("category_delete"),
             QStringLiteral("hierarchy_walk"), QStringLiteral("copy_wizard"),
-            QStringLiteral("change_references"), QStringLiteral("print"),
+            QStringLiteral("change_references"), QStringLiteral("delete_by_view"), QStringLiteral("print"),
             QStringLiteral("True"), QStringLiteral("False"), QStringLiteral("None"),
             QStringLiteral("import"), QStringLiteral("from"), QStringLiteral("with"),
             QStringLiteral("as"), QStringLiteral("for"), QStringLiteral("in"),
@@ -6723,6 +6786,8 @@ void MainWindow::ensureGroupInList(const QString &groupName)
     }
     QListWidgetItem *groupItem = new QListWidgetItem;
     groupItem->setText(groupName);
+    groupItem->setData(Qt::UserRole, groupName);
+    groupItem->setData(Qt::UserRole + 1, getCurrentLibraryName());
     groupItem->setFlags(groupItem->flags() | Qt::ItemIsEditable);
     m_ui->listGroups->addItem(groupItem);
     m_ui->listGroups->sortItems();
@@ -7274,7 +7339,7 @@ void MainWindow::hideTreeItem(QTreeWidget *tree, const QString &filter)
             continue;
         }
 
-        item->setHidden(item->text(0).contains(filter) ? false : true);
+        item->setHidden(!nameMatchesListFilter(item->text(0), filter));
     }
 }
 
@@ -7300,7 +7365,7 @@ void MainWindow::hideListItem(QListWidget *list, const QString &filter)
             continue;
         }
 
-        item->setHidden(item->text().contains(filter) ? false : true);
+        item->setHidden(!nameMatchesListFilter(item->text(), filter));
     }
 }
 
@@ -7316,7 +7381,7 @@ bool MainWindow::filterTreeItem(QTreeWidgetItem *item, const QString &filter)
         return false;
     }
 
-    bool match = item->text(0).contains(filter, Qt::CaseInsensitive);
+    bool match = nameMatchesListFilter(item->text(0), filter);
 
     bool childMatch = false;
     for (int i = 0; i < item->childCount(); ++i) {

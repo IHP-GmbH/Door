@@ -22,6 +22,10 @@ private slots:
     void hierarchyWalkListsMastersAndSkipped();
     void copyWizardHierarchicalCopiesChildren();
     void changeReferencesRetargetsRoomInstances();
+    void combinedLibraryGroupPersistsAndShowsCells();
+    void showFilesListsCopiesAndDeletesExtraFile();
+    void deleteByViewRemovesMatchingLayouts();
+    void cellFilterWildcardsMatchMosNames();
 };
 
 #endif // TST_LM_COMMANDS_H

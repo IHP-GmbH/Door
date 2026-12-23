@@ -36,6 +36,7 @@
     <li><a href="#hierarchy_walk"><code>hierarchy_walk(library, cell, view="", skip_libraries=[])</code></a> — walk ROOM hierarchy</li>
     <li><a href="#copy_wizard"><code>copy_wizard(...)</code></a> — simple, hierarchical, exact, or by-view copy</li>
     <li><a href="#change_references"><code>change_references(library, from_cell, to_cell)</code></a> — retarget ROOM masters</li>
+    <li><a href="#delete_by_view"><code>delete_by_view(library, cell_filter="", view_filter="")</code></a> — delete matching views</li>
   </ul>
 
   <h2 id="get_path"><span class="sig">get_path()</span></h2>
@@ -126,5 +127,9 @@ category_rename("work", "gates", "logic")</pre>
   <h2 id="change_references"><span class="sig">change_references(library, from_cell, to_cell)</span></h2>
   <p>Rewrites ROOM schematic, layout, and symbol instance masters in the library. Native <code>.gds</code>, <code>.oas</code>, <code>.sch</code>, and <code>.sym</code> files are only reported.</p>
   <pre>change_references("work", "inv", "inv_x1")</pre>
+
+  <h2 id="delete_by_view"><span class="sig">delete_by_view(library, cell_filter="", view_filter="")</span></h2>
+  <p>Deletes views in the library whose cell and view names match the filters. <code>*</code> and <code>?</code> are wildcards; otherwise the filter is a substring. Empty filters match every cell or view. The GUI action is <strong>Delete By View...</strong> on the library menu and shows a preview first.</p>
+  <pre>delete_by_view("work", "inv*", "layout")</pre>
 </body>
 </html>

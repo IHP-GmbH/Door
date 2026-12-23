@@ -54,6 +54,15 @@ struct LibPdk
     int                             sourceLine = -1;
 };
 
+// group(name, lib1, lib2, ...) — user library group in the Projects tree
+struct LibGroup
+{
+    QString                         name;
+    QStringList                     libraries;
+    QString                         sourceFile;
+    int                             sourceLine = -1;
+};
+
 // Result of parsing a .lib file tree
 struct LibFileData
 {
@@ -61,6 +70,7 @@ struct LibFileData
     QList<LibInclude>               includes;
     QList<LibAttach>                attaches;
     QList<LibPdk>                   pdks;
+    QList<LibGroup>                 groups;
 };
 
 class LibFileParser
@@ -98,6 +108,9 @@ private:
     bool                    parsePdkCall(const QString& argsText,
                       const QString& fileName,
                       int lineNumber);
+    bool                    parseGroupCall(const QString& argsText,
+                        const QString& fileName,
+                        int lineNumber);
 
     QList<Statement>        splitStatements(const QString& text) const;
     QString                 stripComments(const QString& text) const;

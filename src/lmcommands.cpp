@@ -224,6 +224,12 @@ bool MainWindow::executeLmCommand(const QJsonObject &cmd, QString *errorOut)
                           errorOut);
     } else if (op == QLatin1String("change_references")) {
         ok = lmChangeReferences(library, jsonText(cmd, "from_cell"), jsonText(cmd, "to_cell"), errorOut);
+    } else if (op == QLatin1String("delete_by_view")) {
+        ok = lmDeleteByView(library,
+                            jsonText(cmd, "cell_filter"),
+                            jsonText(cmd, "view_filter"),
+                            jsonFlag(cmd, "delete_files", true),
+                            errorOut);
     } else {
         ok = lmFail(errorOut, tr("Unknown Library Manager command '%1'.").arg(op));
     }
@@ -1447,7 +1453,7 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
         QStringLiteral("category_create"), QStringLiteral("category_set_cells"),
         QStringLiteral("category_rename"), QStringLiteral("category_delete"),
         QStringLiteral("hierarchy_walk"), QStringLiteral("copy_wizard"),
-        QStringLiteral("change_references")
+        QStringLiteral("change_references"), QStringLiteral("delete_by_view")
     };
     if (!known.contains(name)) {
         return false;
@@ -1591,6 +1597,11 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
         cmd.insert(QStringLiteral("library"), textArg(0));
         cmd.insert(QStringLiteral("from_cell"), textArg(1));
         cmd.insert(QStringLiteral("to_cell"), textArg(2));
+    } else if (name == QLatin1String("delete_by_view")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell_filter"), textArg(1));
+        cmd.insert(QStringLiteral("view_filter"), textArg(2));
+        cmd.insert(QStringLiteral("delete_files"), flagArg(3, true));
     }
     if (cmdOut) {
         *cmdOut = cmd;

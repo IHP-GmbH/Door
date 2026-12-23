@@ -796,3 +796,246 @@ void LmCommandsTest::changeReferencesRetargetsRoomInstances()
     QVERIFY(nativeRead.open(QIODevice::ReadOnly | QIODevice::Text));
     QVERIFY(QString::fromUtf8(nativeRead.readAll()).contains(QStringLiteral("inv")));
 }
+
+void LmCommandsTest::combinedLibraryGroupPersistsAndShowsCells()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    const QString libA = QDir(temp.dir->path()).filePath(QStringLiteral("liba"));
+    const QString libB = QDir(temp.dir->path()).filePath(QStringLiteral("libb"));
+    {
+        std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+        QCoreApplication::processEvents();
+
+        QString error;
+        QJsonObject createA;
+        createA.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+        createA.insert(QStringLiteral("library"), QStringLiteral("liba"));
+        createA.insert(QStringLiteral("path"), libA);
+        QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createA, &error), qPrintable(error));
+        QJsonObject createB;
+        createB.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+        createB.insert(QStringLiteral("library"), QStringLiteral("libb"));
+        createB.insert(QStringLiteral("path"), libB);
+        QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createB, &error), qPrintable(error));
+
+        QVERIFY(QDir().mkpath(QDir(libA).filePath(QStringLiteral("inv"))));
+        QVERIFY(QDir().mkpath(QDir(libB).filePath(QStringLiteral("nand"))));
+        QFile viewA(QDir(libA).filePath(QStringLiteral("inv/inv.layout")));
+        QVERIFY(viewA.open(QIODevice::WriteOnly));
+        viewA.write("layout");
+        viewA.close();
+        QFile viewB(QDir(libB).filePath(QStringLiteral("nand/nand.layout")));
+        QVERIFY(viewB.open(QIODevice::WriteOnly));
+        viewB.write("layout");
+        viewB.close();
+
+        MainWindowTestHooks::saveProjectFile(w.get(), temp.projectFile);
+    }
+
+    QFile project(temp.projectFile);
+    QVERIFY(project.open(QIODevice::Append | QIODevice::Text));
+    project.write("\ngroup(\"pair\", \"liba\", \"libb\");\n");
+    project.close();
+
+    std::unique_ptr<MainWindow> reloaded(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    reloaded->show();
+    QVERIFY(QTest::qWaitForWindowExposed(reloaded.get()));
+    QCoreApplication::processEvents();
+
+    QTreeWidgetItem *groupItem = nullptr;
+    QTreeWidget *tree = MainWindowTestHooks::libraryTree(reloaded.get());
+    for (int i = 0; i < tree->topLevelItemCount(); ++i) {
+        if (tree->topLevelItem(i) && tree->topLevelItem(i)->text(0) == QLatin1String("pair")) {
+            groupItem = tree->topLevelItem(i);
+            break;
+        }
+    }
+    QVERIFY(groupItem);
+    QCOMPARE(groupItem->childCount(), 2);
+
+    tree->setCurrentItem(groupItem);
+    MainWindowTestHooks::populateCombinedLibraryGroup(reloaded.get(), QStringLiteral("pair"));
+    QStringList cells;
+    QListWidget *list = MainWindowTestHooks::cellList(reloaded.get());
+    for (int i = 0; i < list->count(); ++i) {
+        cells << list->item(i)->text();
+    }
+    QVERIFY(cells.contains(QStringLiteral("inv")));
+    QVERIFY(cells.contains(QStringLiteral("nand")));
+
+    MainWindowTestHooks::saveProjectFile(reloaded.get(), temp.projectFile);
+    QFile saved(temp.projectFile);
+    QVERIFY(saved.open(QIODevice::ReadOnly | QIODevice::Text));
+    const QString savedText = QString::fromUtf8(saved.readAll());
+    QVERIFY(savedText.contains(QStringLiteral("group(\"pair\"")));
+}
+
+void LmCommandsTest::showFilesListsCopiesAndDeletesExtraFile()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("filelib"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("filelib"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    const QString cellDir = QDir(libDir).filePath(QStringLiteral("inv"));
+    QVERIFY(QDir().mkpath(cellDir));
+    QFile view(QDir(cellDir).filePath(QStringLiteral("inv.layout")));
+    QVERIFY(view.open(QIODevice::WriteOnly));
+    view.write("layout");
+    view.close();
+    QFile extra(QDir(cellDir).filePath(QStringLiteral("notes.txt")));
+    QVERIFY(extra.open(QIODevice::WriteOnly | QIODevice::Text));
+    extra.write("keep me");
+    extra.close();
+
+    MainWindowTestHooks::selectLibrary(w.get(), QStringLiteral("filelib"));
+    MainWindowTestHooks::selectCell(w.get(), QStringLiteral("inv"));
+    const QStringList files = MainWindowTestHooks::listNonViewFiles(w.get(),
+                                                                   QStringLiteral("filelib"),
+                                                                   QStringLiteral("inv"));
+    QVERIFY(files.contains(QDir::toNativeSeparators(QDir(cellDir).filePath(QStringLiteral("notes.txt"))))
+            || files.contains(QDir(cellDir).filePath(QStringLiteral("notes.txt"))));
+    QVERIFY(!files.join(QLatin1Char('\n')).contains(QStringLiteral("inv.layout")));
+
+    MainWindowTestHooks::refreshShowFiles(w.get());
+    QListWidget *fileList = MainWindowTestHooks::fileList(w.get());
+    bool sawNotes = false;
+    for (int i = 0; i < fileList->count(); ++i) {
+        if (fileList->item(i)->text() == QLatin1String("notes.txt")) {
+            sawNotes = true;
+        }
+        QVERIFY(fileList->item(i)->text() != QLatin1String("inv.layout"));
+    }
+    QVERIFY(sawNotes);
+
+    const QString copyPath = QDir(cellDir).filePath(QStringLiteral("notes_copy.txt"));
+    QVERIFY(QFile::copy(QDir(cellDir).filePath(QStringLiteral("notes.txt")), copyPath));
+    QVERIFY(QFile::remove(QDir(cellDir).filePath(QStringLiteral("notes.txt"))));
+    MainWindowTestHooks::refreshShowFiles(w.get());
+    bool sawCopy = false;
+    bool sawOriginal = false;
+    for (int i = 0; i < fileList->count(); ++i) {
+        if (fileList->item(i)->text() == QLatin1String("notes_copy.txt")) {
+            sawCopy = true;
+        }
+        if (fileList->item(i)->text() == QLatin1String("notes.txt")) {
+            sawOriginal = true;
+        }
+    }
+    QVERIFY(sawCopy);
+    QVERIFY(!sawOriginal);
+}
+
+void LmCommandsTest::deleteByViewRemovesMatchingLayouts()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("dellib"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("dellib"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    auto writeView = [](const QString &path) {
+        QFile file(path);
+        return file.open(QIODevice::WriteOnly) && file.write("x") > 0;
+    };
+    QVERIFY(QDir().mkpath(QDir(libDir).filePath(QStringLiteral("inv"))));
+    QVERIFY(QDir().mkpath(QDir(libDir).filePath(QStringLiteral("inv2"))));
+    QVERIFY(QDir().mkpath(QDir(libDir).filePath(QStringLiteral("nand"))));
+    QVERIFY(writeView(QDir(libDir).filePath(QStringLiteral("inv/inv.layout"))));
+    QVERIFY(writeView(QDir(libDir).filePath(QStringLiteral("inv/inv.schematic"))));
+    QVERIFY(writeView(QDir(libDir).filePath(QStringLiteral("inv2/inv2.layout"))));
+    QVERIFY(writeView(QDir(libDir).filePath(QStringLiteral("inv2/inv2.schematic"))));
+    QVERIFY(writeView(QDir(libDir).filePath(QStringLiteral("nand/nand.layout"))));
+
+    QJsonObject del;
+    del.insert(QStringLiteral("cmd"), QStringLiteral("delete_by_view"));
+    del.insert(QStringLiteral("library"), QStringLiteral("dellib"));
+    del.insert(QStringLiteral("cell_filter"), QStringLiteral("inv*"));
+    del.insert(QStringLiteral("view_filter"), QStringLiteral("layout"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), del, &error), qPrintable(error));
+
+    QVERIFY(!QFileInfo(QDir(libDir).filePath(QStringLiteral("inv/inv.layout"))).exists());
+    QVERIFY(!QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv2.layout"))).exists());
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv/inv.schematic"))).exists());
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv2.schematic"))).exists());
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("nand/nand.layout"))).exists());
+}
+
+void LmCommandsTest::cellFilterWildcardsMatchMosNames()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("moslib"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("moslib"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    auto addCell = [&](const QString &cell) {
+        QVERIFY(QDir().mkpath(QDir(libDir).filePath(cell)));
+        QFile view(QDir(libDir).filePath(cell + QLatin1Char('/') + cell + QStringLiteral(".layout")));
+        QVERIFY(view.open(QIODevice::WriteOnly));
+        view.write("x");
+        view.close();
+    };
+    addCell(QStringLiteral("nmos"));
+    addCell(QStringLiteral("pmos_hv"));
+    addCell(QStringLiteral("inv"));
+
+    MainWindowTestHooks::selectLibrary(w.get(), QStringLiteral("moslib"));
+    MainWindowTestHooks::filterCells(w.get(), QStringLiteral("*mos*"));
+
+    QListWidget *list = MainWindowTestHooks::cellList(w.get());
+    bool nmosVisible = false;
+    bool pmosVisible = false;
+    bool invVisible = false;
+    for (int i = 0; i < list->count(); ++i) {
+        QListWidgetItem *item = list->item(i);
+        if (!item || item->isHidden()) {
+            continue;
+        }
+        if (item->text() == QLatin1String("nmos")) {
+            nmosVisible = true;
+        } else if (item->text() == QLatin1String("pmos_hv")) {
+            pmosVisible = true;
+        } else if (item->text() == QLatin1String("inv")) {
+            invVisible = true;
+        }
+    }
+    QVERIFY(nmosVisible);
+    QVERIFY(pmosVisible);
+    QVERIFY(!invVisible);
+}

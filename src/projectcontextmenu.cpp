@@ -424,6 +424,11 @@ void MainWindow::showLibraryMenu(const QPoint &pos)
         connect(changeRefsLib, &QAction::triggered, this, &MainWindow::showChangeReferencesDialog);
         menu->addAction(changeRefsLib);
 
+        QAction *deleteByViewLib = new QAction(tr("Delete By &View..."), this);
+        deleteByViewLib->setStatusTip(tr("Delete matching views across this library."));
+        connect(deleteByViewLib, &QAction::triggered, this, &MainWindow::showDeleteByViewDialog);
+        menu->addAction(deleteByViewLib);
+
         if(isProjectCopied()) {
             QAction *pasteProj = new QAction(tr("&Paste"), this);
             pasteProj->setIcon(QIcon(":/icons/paste.svg"));
@@ -1066,7 +1071,11 @@ void MainWindow::mergeProjectIntoGroup()
 
         m_ui->treeLibs->addTopLevelItem(item);
 
+        item->setData(0, RoleType, ItemUserGroup);
         setStateChanged();
+        if (!m_currentProjFile.isEmpty()) {
+            saveProjectFileQuiet(m_currentProjFile);
+        }
     }
     else {
         QTreeWidgetItem *proj2 = new QTreeWidgetItem;
@@ -1076,8 +1085,12 @@ void MainWindow::mergeProjectIntoGroup()
         m_ui->treeLibs->takeTopLevelItem(m_ui->treeLibs->indexOfTopLevelItem(targetId));
 
         sourceId->addChild(proj2);
+        sourceId->setData(0, RoleType, ItemUserGroup);
 
         setStateChanged();
+        if (!m_currentProjFile.isEmpty()) {
+            saveProjectFileQuiet(m_currentProjFile);
+        }
     }
 
 #if QT_VERSION >= 0x050000
@@ -1112,6 +1125,9 @@ void MainWindow::removeFromGroup()
         parentId->takeChild(parentId->indexOfChild(projId));
 
         setStateChanged();
+        if (!m_currentProjFile.isEmpty()) {
+            saveProjectFileQuiet(m_currentProjFile);
+        }
     }
 
 #if QT_VERSION >= 0x050000

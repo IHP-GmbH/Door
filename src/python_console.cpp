@@ -138,6 +138,9 @@ def copy_wizard(mode, library, dest_library, cell="", view="", new_name="", view
 def change_references(library, from_cell, to_cell):
     return _lm_call("change_references", library=str(library), from_cell=str(from_cell), to_cell=str(to_cell))
 
+def delete_by_view(library, cell_filter="", view_filter="", delete_files=True):
+    return _lm_call("delete_by_view", library=str(library), cell_filter=str(cell_filter or ""), view_filter=str(view_filter or ""), delete_files=bool(delete_files))
+
 def get_path():
     _emit("get_path")
     line = sys.stdin.readline()
@@ -176,6 +179,7 @@ g["category_delete"] = category_delete
 g["hierarchy_walk"] = hierarchy_walk
 g["copy_wizard"] = copy_wizard
 g["change_references"] = change_references
+g["delete_by_view"] = delete_by_view
 sys.stdout.flush(); sys.stderr.flush()
 while True:
     header = sys.stdin.readline()
