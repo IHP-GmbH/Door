@@ -584,8 +584,12 @@ void MainWindow::addNewSpiceView()
         return;
     }
 
-    if(createNewFile(viewPath)) {
-        registerCreatedView(libName, groupName, "spice", viewPath);
+    if(createNewFile(viewPath) && registerCreatedView(libName, groupName, "spice", viewPath)
+       && !m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(libName),
+                              SessionLog::pyQuote(groupName),
+                              SessionLog::pyQuote(QStringLiteral("spice"))));
     }
 }
 
@@ -764,7 +768,12 @@ void MainWindow::addNewGdsView()
         return;
     }
 
-    registerCreatedView(libName, groupName, "gds", viewPath);
+    if(registerCreatedView(libName, groupName, "gds", viewPath) && !m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(libName),
+                              SessionLog::pyQuote(groupName),
+                              SessionLog::pyQuote(QStringLiteral("gds"))));
+    }
 }
 
 /*!*********************************************************************************************************************
@@ -820,7 +829,12 @@ void MainWindow::addNewOasView()
         return;
     }
 
-    registerCreatedView(libName, groupName, "oas", viewPath);
+    if(registerCreatedView(libName, groupName, "oas", viewPath) && !m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(libName),
+                              SessionLog::pyQuote(groupName),
+                              SessionLog::pyQuote(QStringLiteral("oas"))));
+    }
 }
 
 /*!*********************************************************************************************************************
@@ -887,7 +901,12 @@ void MainWindow::addNewLStreamView()
         return;
     }
 
-    registerCreatedView(libName, groupName, "lstr", viewPath);
+    if(registerCreatedView(libName, groupName, "lstr", viewPath) && !m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(libName),
+                              SessionLog::pyQuote(groupName),
+                              SessionLog::pyQuote(QStringLiteral("lstr"))));
+    }
 }
 
 /*!*********************************************************************************************************************
@@ -956,7 +975,12 @@ void MainWindow::createCoreView(const QString &viewName)
         return;
     }
 
-    registerCreatedView(libName, groupName, normalizedView, viewPath);
+    if(registerCreatedView(libName, groupName, normalizedView, viewPath) && !m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(libName),
+                              SessionLog::pyQuote(groupName),
+                              SessionLog::pyQuote(normalizedView)));
+    }
 }
 
 /*!*********************************************************************************************************************
@@ -1070,8 +1094,14 @@ void MainWindow::addNewEmSetupView()
 
     // First emsetup: register the view. Further New → EM Setup: add a variant only.
     if (!findEmSetupViewItem()) {
-        registerCreatedView(libName, groupName, QStringLiteral("emsetup"),
-                            QDir::toNativeSeparators(emRoot));
+        if(registerCreatedView(libName, groupName, QStringLiteral("emsetup"),
+                               QDir::toNativeSeparators(emRoot))
+           && !m_lmCommandFromConsole) {
+            logLmCommand(QStringLiteral("create_view(%1, %2, %3)")
+                             .arg(SessionLog::pyQuote(libName),
+                                  SessionLog::pyQuote(groupName),
+                                  SessionLog::pyQuote(QStringLiteral("emsetup"))));
+        }
     } else {
         const QString key = getLibraryKeyPrefix() + libName + "/" + groupName
                             + QStringLiteral("/emsetup");
@@ -2239,8 +2269,12 @@ void MainWindow::addNewSchematicView()
         return;
     }
 
-    if(createNewFile(viewPath)) {
-        registerCreatedView(libName, groupName, "cdl", viewPath);
+    if(createNewFile(viewPath) && registerCreatedView(libName, groupName, "cdl", viewPath)
+       && !m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(libName),
+                              SessionLog::pyQuote(groupName),
+                              SessionLog::pyQuote(QStringLiteral("cdl"))));
     }
 }
 
@@ -2269,12 +2303,8 @@ void MainWindow::copySelectedView()
         return;
     }
 
-    m_copyData.clear();
-    addViewToBeCopied(viewPath);
-    logLmCommand(QStringLiteral("copy_view(%1, %2, %3)")
-                     .arg(SessionLog::pyQuote(libName),
-                          SessionLog::pyQuote(groupName),
-                          SessionLog::pyQuote(viewName)));
+    QString copyError;
+    lmCopyView(libName, groupName, viewName, &copyError);
 }
 
 /*!*********************************************************************************************************************
@@ -2434,36 +2464,14 @@ void MainWindow::removeSelectedView()
             continue;
         }
         removedViews.insert(viewName);
-        logLmCommand(QStringLiteral("delete_view(%1, %2, %3)")
-                         .arg(SessionLog::pyQuote(libName),
-                              SessionLog::pyQuote(groupName),
-                              SessionLog::pyQuote(viewName)));
-
-        const QString key = getLibraryKeyPrefix() + libName + "/" + groupName + "/" + viewName;
-
-        if(deleteFiles && !viewPath.isEmpty() && QFileInfo(viewPath).exists()) {
-            info(QString("Removing view '%1'").arg(viewPath));
-            const QFileInfo fi(viewPath);
-            if(fi.isDir()) {
-                QDir(viewPath).removeRecursively();
-            } else {
-                QFile::remove(viewPath);
-            }
+        if(!viewPath.isEmpty()) {
+            const QString key = getLibraryKeyPrefix() + libName + "/" + groupName + "/" + viewName;
+            m_properties->set(key, viewPath);
         }
-
-        if(m_properties->exists(key)) {
-            m_properties->remove(key);
+        QString deleteError;
+        if(lmDeleteView(libName, groupName, viewName, deleteFiles, &deleteError)) {
+            changed = true;
         }
-
-        for(int idx = 0; idx < m_ui->listViews->topLevelItemCount(); ++idx) {
-            QTreeWidgetItem *viewItem = m_ui->listViews->topLevelItem(idx);
-            if(viewItem && viewItem->text(0).trimmed() == viewName) {
-                delete m_ui->listViews->takeTopLevelItem(idx);
-                break;
-            }
-        }
-
-        changed = true;
     }
 
     if(changed) {

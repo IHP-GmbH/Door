@@ -32,6 +32,7 @@
 #include "tst_assistant_smoke.h"
 #include "tst_python_console.h"
 #include "tst_session_log.h"
+#include "tst_lm_commands.h"
 #include "tst_roomapi_help.h"
 #include "tst_project_editor_dialogs.h"
 #include "tst_core_import_export.h"
@@ -168,6 +169,7 @@ int main(int argc, char **argv)
         ADD_TEST(AssistantSmokeTest),
         ADD_TEST(PythonConsoleTest),
         ADD_TEST(SessionLogTest),
+        ADD_TEST(LmCommandsTest),
         ADD_TEST(RoomApiHelpTest),
         ADD_TEST(ProjectEditorDialogsTest),
         ADD_TEST(CoreImportExportTest),

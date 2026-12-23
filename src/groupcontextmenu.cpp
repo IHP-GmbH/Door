@@ -248,7 +248,6 @@ void MainWindow::removeSelectedGroup()
         return;
     }
 
-    QSet<QString> deletedCells;
     for(QListWidgetItem *item : items) {
         if(!item) {
             continue;
@@ -259,49 +258,8 @@ void MainWindow::removeSelectedGroup()
             continue;
         }
 
-        logLmCommand(QStringLiteral("delete_cell(%1, %2)")
-                         .arg(SessionLog::pyQuote(libName), SessionLog::pyQuote(groupName)));
-
-        if(deleteGroup) {
-            const QString cellDir = QDir::toNativeSeparators(libPath + "/" + groupName);
-            const QFileInfo cellInfo(cellDir);
-            if(cellInfo.isSymLink() || cellInfo.isDir()) {
-                info(QString("Removing cell '%1'").arg(cellDir), false);
-                if(!removeDir(cellDir)) {
-                    error(tr("Failed to remove cell folder:\n%1").arg(cellDir), false);
-                }
-            }
-            else {
-                const QStringList views = getCurrentViews(libName, groupName);
-                foreach(const QString &viewName, views) {
-                    const QString viewPath = getViewPath(libName, groupName, viewName);
-                    if(QFileInfo(viewPath).exists()) {
-                        info(QString("Removing view '%1'").arg(viewPath), false);
-                        QFile::remove(viewPath);
-                    }
-                }
-            }
-        }
-
-        removeCellPropertyKeys(libName, groupName);
-        deletedCells.insert(groupName);
-    }
-
-    for(int j = m_ui->listGroups->count() - 1; j >= 0; --j) {
-        QListWidgetItem *item = m_ui->listGroups->item(j);
-        if(item && deletedCells.contains(item->text())) {
-            delete m_ui->listGroups->takeItem(j);
-        }
-    }
-
-    if(!m_itemText.isEmpty() && deletedCells.contains(m_itemText)) {
-        m_ui->listViews->clear();
-        m_itemText.clear();
-    }
-
-    setStateChanged();
-    if(!m_currentProjFile.isEmpty()) {
-        saveProjectFile(m_currentProjFile);
+        QString deleteError;
+        lmDeleteCell(libName, groupName, deleteGroup, &deleteError);
     }
 }
 
@@ -573,10 +531,8 @@ void MainWindow::copySelectedGroup()
         return;
     }
 
-    m_copyData.clear();
-    addGroupToBeCopied(guiGroupName, cellDir);
-    logLmCommand(QStringLiteral("copy_cell(%1, %2)")
-                     .arg(SessionLog::pyQuote(libName), SessionLog::pyQuote(guiGroupName)));
+    QString copyError;
+    lmCopyCell(libName, guiGroupName, &copyError);
 }
 
 /*!*********************************************************************************************************************

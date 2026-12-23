@@ -185,6 +185,7 @@ set(SOURCES
     src/layoutedit.cpp
     src/lstreamcellreader.cpp
     src/mainwindow.cpp
+    src/lmcommands.cpp
     src/python_console.cpp
     src/roomapidocindex.cpp
     src/roomapihelppanel.cpp

@@ -2,7 +2,7 @@
 """DOOR Command Line driver ??? persistent ROOM REPL.
 
 Loaded by DOOR at startup (not meant to be run as __main__ alone).
-Exposes ``room``, ``load``, ``define``, ``undefine``, and ``get_path`` in the session namespace.
+Exposes ``room``, ``load``, ``define``, ``undefine``, ``get_path``, and Library Manager commands in the session namespace.
 """
 
 from __future__ import annotations
@@ -55,6 +55,97 @@ def undefine(library, path):
     return abs_path
 
 
+def _lm_call(cmd, **payload):
+    """Ask Door to run a Library Manager command and wait for OK / ERROR."""
+    _emit(cmd, **payload)
+    line = sys.stdin.readline()
+    if not line:
+        raise RuntimeError("%s: DOOR did not reply" % cmd)
+    text = line.rstrip("\r\n")
+    if text.startswith("ERROR:"):
+        raise RuntimeError(text[6:].strip() or ("%s failed" % cmd))
+    if text.startswith("OK:"):
+        return text[3:]
+    return None
+
+
+def select(library, cell="", view=""):
+    """Select a library, and optionally a cell and view, in the open project."""
+    return _lm_call("select", library=str(library), cell=str(cell or ""), view=str(view or ""))
+
+
+def copy_library(library):
+    """Put a library on the Door copy buffer."""
+    return _lm_call("copy_library", library=str(library))
+
+
+def copy_cell(library, cell):
+    """Put a cell on the Door copy buffer."""
+    return _lm_call("copy_cell", library=str(library), cell=str(cell))
+
+
+def copy_view(library, cell, view):
+    """Put a view on the Door copy buffer."""
+    return _lm_call("copy_view", library=str(library), cell=str(cell), view=str(view))
+
+
+def paste_library(library, new_name=""):
+    """Paste a copied library beside the source. Empty new_name picks a free name."""
+    return _lm_call("paste_library", library=str(library), new_name=str(new_name or ""))
+
+
+def paste_cell(cell, library, replace=False):
+    """Paste the copied cell into library."""
+    return _lm_call("paste_cell", cell=str(cell), dest_library=str(library), replace=bool(replace))
+
+
+def paste_view(library, cell, replace=False):
+    """Paste the copied view into library/cell."""
+    return _lm_call("paste_view", library=str(library), cell=str(cell), replace=bool(replace))
+
+
+def delete_library(library, delete_files=True):
+    """Remove a library from the project. delete_files also removes the folder."""
+    return _lm_call("delete_library", library=str(library), delete_files=bool(delete_files))
+
+
+def delete_cell(library, cell, delete_files=True):
+    """Remove a cell from the project. delete_files also removes the folder."""
+    return _lm_call("delete_cell", library=str(library), cell=str(cell), delete_files=bool(delete_files))
+
+
+def delete_view(library, cell, view, delete_files=True):
+    """Remove a view from the project. delete_files also removes the file."""
+    return _lm_call(
+        "delete_view",
+        library=str(library),
+        cell=str(cell),
+        view=str(view),
+        delete_files=bool(delete_files),
+    )
+
+
+def rename_library(library, new_name):
+    """Rename a library in the project, on disk when the folder name matches, and in .projects."""
+    return _lm_call("rename_library", library=str(library), new_name=str(new_name))
+
+
+def create_library(library, path):
+    """Create a library directory and register it in the open project."""
+    abs_path = os.path.abspath(os.path.expanduser(str(path)))
+    return _lm_call("create_library", library=str(library), path=abs_path)
+
+
+def create_cell(library, cell):
+    """Create a cell directory in library and show it in the cell list."""
+    return _lm_call("create_cell", library=str(library), cell=str(cell))
+
+
+def create_view(library, cell, view):
+    """Create a view in library/cell. view is layout, schematic, symbol, gds, oas, lstr, spice, or emsetup."""
+    return _lm_call("create_view", library=str(library), cell=str(cell), view=str(view))
+
+
 def get_path():
     """
     Path of the current DOOR selection, with forward slashes.
@@ -76,6 +167,20 @@ g["load"] = load
 g["define"] = define
 g["undefine"] = undefine
 g["get_path"] = get_path
+g["select"] = select
+g["copy_library"] = copy_library
+g["copy_cell"] = copy_cell
+g["copy_view"] = copy_view
+g["paste_library"] = paste_library
+g["paste_cell"] = paste_cell
+g["paste_view"] = paste_view
+g["delete_library"] = delete_library
+g["delete_cell"] = delete_cell
+g["delete_view"] = delete_view
+g["rename_library"] = rename_library
+g["create_library"] = create_library
+g["create_cell"] = create_cell
+g["create_view"] = create_view
 
 sys.stdout.flush()
 sys.stderr.flush()
@@ -133,6 +238,7 @@ while True:
         raise
     except BaseException:
         traceback.print_exc()
+        print("@@LIBMAN_FAIL@@")
     print("@@LIBMAN_DONE@@")
     sys.stdout.flush()
     sys.stderr.flush()

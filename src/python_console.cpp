@@ -13,6 +13,7 @@
 namespace {
 
 constexpr const char kDoneSentinel[] = "@@LIBMAN_DONE@@";
+constexpr const char kFailSentinel[] = "@@LIBMAN_FAIL@@";
 constexpr const char kJsonPrefix[] = "@@LIBMAN_JSON@@";
 
 // Fallback only if python/libman_console.py cannot be found (dev misconfig).
@@ -44,6 +45,61 @@ def undefine(library, path):
     _emit("undefine", library=str(library), path=abs_path)
     return abs_path
 
+def _lm_call(cmd, **payload):
+    _emit(cmd, **payload)
+    line = sys.stdin.readline()
+    if not line:
+        raise RuntimeError("%s: DOOR did not reply" % cmd)
+    text = line.rstrip("\r\n")
+    if text.startswith("ERROR:"):
+        raise RuntimeError(text[6:].strip() or ("%s failed" % cmd))
+    if text.startswith("OK:"):
+        return text[3:]
+    return None
+
+def select(library, cell="", view=""):
+    return _lm_call("select", library=str(library), cell=str(cell or ""), view=str(view or ""))
+
+def copy_library(library):
+    return _lm_call("copy_library", library=str(library))
+
+def copy_cell(library, cell):
+    return _lm_call("copy_cell", library=str(library), cell=str(cell))
+
+def copy_view(library, cell, view):
+    return _lm_call("copy_view", library=str(library), cell=str(cell), view=str(view))
+
+def paste_library(library, new_name=""):
+    return _lm_call("paste_library", library=str(library), new_name=str(new_name or ""))
+
+def paste_cell(cell, library, replace=False):
+    return _lm_call("paste_cell", cell=str(cell), dest_library=str(library), replace=bool(replace))
+
+def paste_view(library, cell, replace=False):
+    return _lm_call("paste_view", library=str(library), cell=str(cell), replace=bool(replace))
+
+def delete_library(library, delete_files=True):
+    return _lm_call("delete_library", library=str(library), delete_files=bool(delete_files))
+
+def delete_cell(library, cell, delete_files=True):
+    return _lm_call("delete_cell", library=str(library), cell=str(cell), delete_files=bool(delete_files))
+
+def delete_view(library, cell, view, delete_files=True):
+    return _lm_call("delete_view", library=str(library), cell=str(cell), view=str(view), delete_files=bool(delete_files))
+
+def rename_library(library, new_name):
+    return _lm_call("rename_library", library=str(library), new_name=str(new_name))
+
+def create_library(library, path):
+    abs_path = os.path.abspath(os.path.expanduser(str(path)))
+    return _lm_call("create_library", library=str(library), path=abs_path)
+
+def create_cell(library, cell):
+    return _lm_call("create_cell", library=str(library), cell=str(cell))
+
+def create_view(library, cell, view):
+    return _lm_call("create_view", library=str(library), cell=str(cell), view=str(view))
+
 def get_path():
     _emit("get_path")
     line = sys.stdin.readline()
@@ -58,6 +114,20 @@ g["load"] = load
 g["define"] = define
 g["undefine"] = undefine
 g["get_path"] = get_path
+g["select"] = select
+g["copy_library"] = copy_library
+g["copy_cell"] = copy_cell
+g["copy_view"] = copy_view
+g["paste_library"] = paste_library
+g["paste_cell"] = paste_cell
+g["paste_view"] = paste_view
+g["delete_library"] = delete_library
+g["delete_cell"] = delete_cell
+g["delete_view"] = delete_view
+g["rename_library"] = rename_library
+g["create_library"] = create_library
+g["create_cell"] = create_cell
+g["create_view"] = create_view
 sys.stdout.flush(); sys.stderr.flush()
 while True:
     header = sys.stdin.readline()
@@ -93,7 +163,9 @@ while True:
         else:
             exec(compile(src, "<libman>", "exec"), g, g)
     except SystemExit: raise
-    except BaseException: traceback.print_exc()
+    except BaseException:
+        traceback.print_exc()
+        print("@@LIBMAN_FAIL@@")
     print("@@LIBMAN_DONE@@"); sys.stdout.flush(); sys.stderr.flush()
 )PY";
 
@@ -470,6 +542,8 @@ void PythonConsole::handleOutputChunk(const QString &chunk)
             } else {
                 emit output(tr("Bad DOOR CML command JSON: %1").arg(err.errorString()));
             }
+        } else if (line == QLatin1String(kFailSentinel)) {
+            // Failure is reported through commandFinished(false).
         } else if (!line.isEmpty()) {
             emit output(line + QLatin1Char('\n'));
         }
@@ -502,6 +576,8 @@ void PythonConsole::emitPendingOutput()
             m_stdoutBuffer.remove(0, 1);
         }
 
+        const bool failed = QString::fromUtf8(before).contains(QLatin1String(kFailSentinel))
+            || m_lineBuffer.contains(QLatin1String(kFailSentinel));
         handleOutputChunk(QString::fromUtf8(before));
         // Flush any incomplete non-JSON line left in m_lineBuffer before finishing.
         if (!m_lineBuffer.isEmpty()) {
@@ -509,7 +585,7 @@ void PythonConsole::emitPendingOutput()
         }
         m_busy = false;
         m_completionRequest = false;
-        emit commandFinished(true);
+        emit commandFinished(!failed);
     }
 }
 

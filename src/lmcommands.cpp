@@ -1,0 +1,711 @@
+#include "mainwindow.h"
+#include "property.h"
+#include "sessionlog.h"
+#include "ui_mainwindow.h"
+
+#include "room/room_path_utils.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonObject>
+#include <QJsonValue>
+#include <QListWidget>
+#include <QListWidgetItem>
+#include <QTreeWidget>
+#include <QTreeWidgetItem>
+
+bool MainWindow::lmFail(QString *errorOut, const QString &message)
+{
+    if (errorOut) {
+        *errorOut = message;
+    }
+    error(message, false);
+    return false;
+}
+
+namespace {
+
+QString jsonText(const QJsonObject &cmd, const char *key)
+{
+    return cmd.value(QLatin1String(key)).toString().trimmed();
+}
+
+bool jsonFlag(const QJsonObject &cmd, const char *key, bool fallback)
+{
+    if (!cmd.contains(QLatin1String(key))) {
+        return fallback;
+    }
+    const QJsonValue value = cmd.value(QLatin1String(key));
+    if (value.isBool()) {
+        return value.toBool();
+    }
+    const QString text = value.toString().trimmed().toLower();
+    if (text == QLatin1String("0") || text == QLatin1String("false") || text == QLatin1String("no")) {
+        return false;
+    }
+    if (text == QLatin1String("1") || text == QLatin1String("true") || text == QLatin1String("yes")) {
+        return true;
+    }
+    return fallback;
+}
+
+} // namespace
+
+bool MainWindow::executeLmCommand(const QJsonObject &cmd, QString *errorOut)
+{
+    const QString op = jsonText(cmd, "cmd").toLower();
+    const QString library = jsonText(cmd, "library");
+    const QString cell = jsonText(cmd, "cell");
+    const QString view = jsonText(cmd, "view");
+    const QString path = jsonText(cmd, "path");
+    const QString newName = jsonText(cmd, "new_name");
+
+    m_lmCommandFromConsole = true;
+    bool ok = false;
+    if (op == QLatin1String("select")) {
+        ok = lmSelect(library, cell, view, errorOut);
+    } else if (op == QLatin1String("copy_library")) {
+        ok = lmCopyLibrary(library, errorOut);
+    } else if (op == QLatin1String("copy_cell")) {
+        ok = lmCopyCell(library, cell, errorOut);
+    } else if (op == QLatin1String("copy_view")) {
+        ok = lmCopyView(library, cell, view, errorOut);
+    } else if (op == QLatin1String("paste_library")) {
+        ok = lmPasteLibrary(library, newName, errorOut);
+    } else if (op == QLatin1String("paste_cell")) {
+        ok = lmPasteCell(cell.isEmpty() ? library : cell, jsonText(cmd, "dest_library"),
+                         jsonFlag(cmd, "replace", false), errorOut);
+    } else if (op == QLatin1String("paste_view")) {
+        ok = lmPasteView(library, cell, jsonFlag(cmd, "replace", false), errorOut);
+    } else if (op == QLatin1String("delete_library")) {
+        ok = lmDeleteLibrary(library, jsonFlag(cmd, "delete_files", true), errorOut);
+    } else if (op == QLatin1String("delete_cell")) {
+        ok = lmDeleteCell(library, cell, jsonFlag(cmd, "delete_files", true), errorOut);
+    } else if (op == QLatin1String("delete_view")) {
+        ok = lmDeleteView(library, cell, view, jsonFlag(cmd, "delete_files", true), errorOut);
+    } else if (op == QLatin1String("rename_library")) {
+        ok = lmRenameLibrary(library, newName, errorOut);
+    } else if (op == QLatin1String("create_library")) {
+        ok = lmCreateLibrary(library, path, errorOut);
+    } else if (op == QLatin1String("create_cell")) {
+        ok = lmCreateCell(library, cell, errorOut);
+    } else if (op == QLatin1String("create_view")) {
+        ok = lmCreateView(library, cell, view, errorOut);
+    } else {
+        ok = lmFail(errorOut, tr("Unknown Library Manager command '%1'.").arg(op));
+    }
+    m_lmCommandFromConsole = false;
+    return ok;
+}
+
+bool MainWindow::lmSelect(const QString &library,
+                          const QString &cell,
+                          const QString &view,
+                          QString *errorOut)
+{
+    if (library.isEmpty()) {
+        return lmFail(errorOut, tr("select() needs a library name."));
+    }
+    QTreeWidgetItem *libItem = getTreeItemByName(library);
+    if (!libItem) {
+        return lmFail(errorOut, tr("Library '%1' is not in the open project.").arg(library));
+    }
+
+    m_ui->treeLibs->setCurrentItem(libItem);
+    populateLibraryBrowser(library);
+
+    if (!cell.isEmpty()) {
+        QList<QListWidgetItem *> cells = m_ui->listGroups->findItems(cell, Qt::MatchExactly);
+        if (cells.isEmpty()) {
+            return lmFail(errorOut, tr("Cell '%1' is not in library '%2'.").arg(cell, library));
+        }
+        m_ui->listGroups->setCurrentItem(cells.first());
+        loadViews(library, cell);
+    }
+
+    if (!view.isEmpty()) {
+        if (cell.isEmpty()) {
+            return lmFail(errorOut, tr("select() needs a cell when a view is given."));
+        }
+        QTreeWidgetItem *viewItem = nullptr;
+        for (int i = 0; i < m_ui->listViews->topLevelItemCount(); ++i) {
+            QTreeWidgetItem *item = m_ui->listViews->topLevelItem(i);
+            if (item && item->text(0) == view) {
+                viewItem = item;
+                break;
+            }
+        }
+        if (!viewItem) {
+            return lmFail(errorOut,
+                          tr("View '%1' is not in '%2/%3'.").arg(view, library, cell));
+        }
+        m_ui->listViews->setCurrentItem(viewItem);
+    }
+    return true;
+}
+
+bool MainWindow::lmCopyLibrary(const QString &library, QString *errorOut)
+{
+    if (library.isEmpty()) {
+        return lmFail(errorOut, tr("copy_library() needs a library name."));
+    }
+    const QString libPath = getLibraryPath(library);
+    if (libPath.isEmpty() || !QFileInfo(libPath).exists()) {
+        return lmFail(errorOut, tr("Library path does not exist for '%1'.").arg(library));
+    }
+    if (m_currentCopyState != PROJECT) {
+        clearCurrentCopyState();
+        m_currentCopyState = PROJECT;
+    }
+    if (!m_copyData.contains(library)) {
+        addProjectToBeCopied(library);
+    }
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("copy_library(%1)").arg(SessionLog::pyQuote(library)));
+    }
+    return true;
+}
+
+bool MainWindow::lmCopyCell(const QString &library, const QString &cell, QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty()) {
+        return lmFail(errorOut, tr("copy_cell() needs a library and a cell."));
+    }
+    QString cellDir = resolveCellDirectory(library, cell);
+    if (cellDir.isEmpty() || !QFileInfo(cellDir).isDir()) {
+        const QString libRoot = getLibraryPath(library);
+        if (!libRoot.isEmpty()) {
+            cellDir = QDir::toNativeSeparators(QDir(libRoot).filePath(cell));
+        }
+    }
+    if (!QFileInfo(cellDir).isDir()) {
+        return lmFail(errorOut, tr("Cell folder not found for '%1'.").arg(cell));
+    }
+
+    m_copyData.clear();
+    addGroupToBeCopied(cell, cellDir);
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("copy_cell(%1, %2)")
+                         .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(cell)));
+    }
+    return true;
+}
+
+bool MainWindow::lmCopyView(const QString &library,
+                            const QString &cell,
+                            const QString &view,
+                            QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty() || view.isEmpty()) {
+        return lmFail(errorOut, tr("copy_view() needs a library, cell, and view."));
+    }
+    const QString viewPath = getViewPath(library, cell, view);
+    if (!QFileInfo(viewPath).exists()) {
+        return lmFail(errorOut, tr("View file does not exist for '%1/%2/%3'.")
+                                          .arg(library, cell, view));
+    }
+    m_copyData.clear();
+    addViewToBeCopied(viewPath);
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("copy_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(library),
+                              SessionLog::pyQuote(cell),
+                              SessionLog::pyQuote(view)));
+    }
+    return true;
+}
+
+bool MainWindow::lmPasteLibrary(const QString &library, const QString &newName, QString *errorOut)
+{
+    if (library.isEmpty()) {
+        return lmFail(errorOut, tr("paste_library() needs a source library."));
+    }
+    const QString srcPath = getLibraryPath(library);
+    if (srcPath.isEmpty() || !QFileInfo(srcPath).isDir()) {
+        return lmFail(errorOut, tr("Library path does not exist for '%1'.").arg(library));
+    }
+
+    QString destName = newName.trimmed();
+    if (destName.isEmpty()) {
+        destName = QFileInfo(generateCopyName(library, QFileInfo(srcPath).absolutePath())).completeBaseName();
+    }
+    if (getTreeItemByName(destName)) {
+        return lmFail(errorOut, tr("Library '%1' already exists.").arg(destName));
+    }
+
+    const QString destPath = QDir::toNativeSeparators(QDir(QFileInfo(srcPath).absolutePath()).filePath(destName));
+    if (QFileInfo::exists(destPath)) {
+        return lmFail(errorOut, tr("Destination already exists:\n%1").arg(destPath));
+    }
+
+    copyDir(srcPath, destPath);
+    if (!QFileInfo(destPath).isDir()) {
+        return lmFail(errorOut, tr("Failed to paste library into:\n%1").arg(destPath));
+    }
+
+    QTreeWidgetItem *item = new QTreeWidgetItem;
+    item->setText(0, destName);
+    item->setFlags(item->flags() | Qt::ItemIsEditable);
+    m_ui->treeLibs->addTopLevelItem(item);
+    m_properties->set(getLibraryKeyPrefix() + destName, destPath);
+    setStateChanged();
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    }
+
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("paste_library(%1, %2)")
+                         .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(destName)));
+    }
+    info(tr("Copied '%1' to '%2'.").arg(library, destName), false);
+    return true;
+}
+
+bool MainWindow::lmPasteCell(const QString &cell,
+                             const QString &library,
+                             bool replace,
+                             QString *errorOut)
+{
+    if (!isGroupCopied() || m_copyData.count() != 2) {
+        return lmFail(errorOut, tr("Copy buffer does not contain a cell."));
+    }
+    const QString groupName = cell.isEmpty() ? m_copyData.at(0) : cell;
+    const QString srcCellDir = m_copyData.at(1);
+    if (!QFileInfo(srcCellDir).isDir()) {
+        return lmFail(errorOut, tr("Copied cell folder no longer exists:\n%1").arg(srcCellDir));
+    }
+
+    QString tarLibName = library.trimmed();
+    if (tarLibName.isEmpty()) {
+        tarLibName = getCurrentLibraryName();
+    }
+    if (refuseIfPdkLibraryLocked(tarLibName)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(tarLibName);
+        }
+        return false;
+    }
+    const QString tarLibPath = getLibraryPath(tarLibName);
+    if (tarLibName.isEmpty() || !QFileInfo(tarLibPath).isDir()) {
+        return lmFail(errorOut, tr("Select a directory library as the paste target."));
+    }
+
+    const QString destCellDir = QDir::toNativeSeparators(QDir(tarLibPath).filePath(groupName));
+    if (emSetupPathsOverlap(srcCellDir, destCellDir)) {
+        return lmFail(errorOut,
+                      tr("Source and destination cell folders overlap. Nothing was changed:\n%1")
+                          .arg(destCellDir));
+    }
+    if (QDir(destCellDir).exists()) {
+        if (!replace) {
+            return lmFail(errorOut, tr("Cell folder already exists:\n%1").arg(destCellDir));
+        }
+        QString copyErr;
+        if (!replaceDirFromCopy(srcCellDir, destCellDir, &copyErr)) {
+            return lmFail(errorOut, copyErr.isEmpty()
+                                              ? tr("Failed to paste cell into:\n%1").arg(destCellDir)
+                                              : copyErr);
+        }
+    } else {
+        copyDir(srcCellDir, destCellDir);
+        if (!QDir(destCellDir).exists()) {
+            return lmFail(errorOut, tr("Failed to paste cell into:\n%1").arg(destCellDir));
+        }
+    }
+
+    loadGroups(tarLibName);
+    QList<QListWidgetItem *> items = m_ui->listGroups->findItems(groupName, Qt::MatchExactly);
+    if (!items.isEmpty()) {
+        m_ui->listGroups->setCurrentItem(items.first());
+        loadViews(tarLibName, groupName);
+    }
+    setStateChanged();
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    }
+    if (!m_lmCommandFromConsole) {
+        if (replace) {
+            logLmCommand(QStringLiteral("paste_cell(%1, %2, True)")
+                             .arg(SessionLog::pyQuote(groupName), SessionLog::pyQuote(tarLibName)));
+        } else {
+            logLmCommand(QStringLiteral("paste_cell(%1, %2)")
+                             .arg(SessionLog::pyQuote(groupName), SessionLog::pyQuote(tarLibName)));
+        }
+    }
+    info(tr("Pasted cell '%1' into library '%2'.").arg(groupName, tarLibName), false);
+    return true;
+}
+
+bool MainWindow::lmPasteView(const QString &library,
+                             const QString &cell,
+                             bool replace,
+                             QString *errorOut)
+{
+    if (!isViewCopied() || m_copyData.isEmpty()) {
+        return lmFail(errorOut, tr("Copy buffer does not contain a view."));
+    }
+    const QString tarLibName = library.trimmed().isEmpty() ? getCurrentLibraryName() : library.trimmed();
+    const QString tarGroupName = cell.trimmed().isEmpty() ? getCurrentGroupName() : cell.trimmed();
+    if (refuseIfPdkLibraryLocked(tarLibName)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(tarLibName);
+        }
+        return false;
+    }
+    if (tarLibName.isEmpty() || tarGroupName.isEmpty()) {
+        return lmFail(errorOut, tr("Select a target cell before pasting a view."));
+    }
+
+    QString cellDir = resolveCellDirectory(tarLibName, tarGroupName);
+    if (cellDir.isEmpty() || !QFileInfo(cellDir).isDir()) {
+        const QString libRoot = getLibraryPath(tarLibName);
+        cellDir = QDir::toNativeSeparators(QDir(libRoot).filePath(tarGroupName));
+        QDir().mkpath(cellDir);
+    }
+    if (!QFileInfo(cellDir).isDir()) {
+        return lmFail(errorOut, tr("Cannot resolve target cell folder for '%1/%2'.")
+                                          .arg(tarLibName, tarGroupName));
+    }
+
+    int pasted = 0;
+    for (const QString &viewPath : m_copyData) {
+        const QFileInfo srcFi(viewPath);
+        if (!srcFi.exists()) {
+            return lmFail(errorOut, tr("Copied view no longer exists:\n%1").arg(viewPath));
+        }
+        QString srcGroup;
+        QString srcView;
+        resolveCellViewFromPath(viewPath, &srcGroup, &srcView);
+
+        QString destPath;
+        if (srcFi.isDir() || isEmSetupViewName(srcView)) {
+            destPath = emSetupDirPath(cellDir, tarGroupName);
+        } else if (viewPath.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive) && !srcView.isEmpty()) {
+            destPath = QDir::toNativeSeparators(roomViewFilePath(cellDir, tarGroupName, srcView));
+        } else {
+            QString destName = srcFi.fileName();
+            if (!srcGroup.isEmpty()
+                && destName.startsWith(srcGroup + QLatin1Char('.'), Qt::CaseInsensitive)) {
+                destName = tarGroupName + destName.mid(srcGroup.size());
+            }
+            destPath = QDir::toNativeSeparators(QDir(cellDir).filePath(destName));
+        }
+
+        if (emSetupPathsOverlap(viewPath, destPath)) {
+            return lmFail(errorOut,
+                          tr("Source and destination overlap. Nothing was changed:\n%1").arg(destPath));
+        }
+        if (QFileInfo::exists(destPath)) {
+            if (!replace) {
+                return lmFail(errorOut, tr("View already exists:\n%1").arg(destPath));
+            }
+            if (srcFi.isDir()) {
+                QDir(destPath).removeRecursively();
+            } else {
+                QFile::remove(destPath);
+            }
+        }
+        if (srcFi.isDir()) {
+            copyDir(viewPath, destPath);
+        } else if (!QFile::copy(viewPath, destPath)) {
+            return lmFail(errorOut, tr("Failed to paste view '%1' to '%2'").arg(viewPath, destPath));
+        }
+        ++pasted;
+    }
+
+    if (pasted == 0) {
+        return lmFail(errorOut, tr("Nothing was pasted."));
+    }
+    if (!m_lmCommandFromConsole) {
+        if (replace) {
+            logLmCommand(QStringLiteral("paste_view(%1, %2, True)")
+                             .arg(SessionLog::pyQuote(tarLibName), SessionLog::pyQuote(tarGroupName)));
+        } else {
+            logLmCommand(QStringLiteral("paste_view(%1, %2)")
+                             .arg(SessionLog::pyQuote(tarLibName), SessionLog::pyQuote(tarGroupName)));
+        }
+    }
+    loadViews(tarLibName, tarGroupName);
+    setStateChanged();
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    }
+    return true;
+}
+
+bool MainWindow::lmDeleteLibrary(const QString &library, bool deleteFiles, QString *errorOut)
+{
+    if (library.isEmpty()) {
+        return lmFail(errorOut, tr("delete_library() needs a library name."));
+    }
+    if (pdkMemberLibraryNames().contains(library)) {
+        return lmFail(errorOut, tr("Refusing to delete PDK library '%1'.").arg(library));
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+    if (!getTreeItemByName(library)) {
+        return lmFail(errorOut, tr("Library '%1' is not in the open project.").arg(library));
+    }
+
+    const QString libPath = getLibraryPath(library);
+    for (int j = 0; j < m_ui->treeLibs->topLevelItemCount(); ++j) {
+        QTreeWidgetItem *item = m_ui->treeLibs->topLevelItem(j);
+        if (item && item->text(0) == library && !item->childCount()) {
+            delete m_ui->treeLibs->takeTopLevelItem(j);
+            break;
+        }
+    }
+    removeLibraryPropertyKeys(library);
+    if (deleteFiles && !libPath.isEmpty() && QFileInfo(libPath).exists()) {
+        info(tr("Removing library '%1'").arg(libPath), false);
+        if (!removeDir(libPath)) {
+            return lmFail(errorOut, tr("Failed to remove library folder:\n%1").arg(libPath));
+        }
+    }
+    setStateChanged();
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    }
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("delete_library(%1, %2)")
+                         .arg(SessionLog::pyQuote(library),
+                              deleteFiles ? QStringLiteral("True") : QStringLiteral("False")));
+    }
+    return true;
+}
+
+bool MainWindow::lmDeleteCell(const QString &library,
+                              const QString &cell,
+                              bool deleteFiles,
+                              QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty()) {
+        return lmFail(errorOut, tr("delete_cell() needs a library and a cell."));
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+    const QString libPath = getLibraryPath(library);
+    if (deleteFiles) {
+        const QString cellDir = QDir::toNativeSeparators(QDir(libPath).filePath(cell));
+        const QFileInfo cellInfo(cellDir);
+        if (cellInfo.isSymLink() || cellInfo.isDir()) {
+            info(tr("Removing cell '%1'").arg(cellDir), false);
+            if (!removeDir(cellDir)) {
+                return lmFail(errorOut, tr("Failed to remove cell folder:\n%1").arg(cellDir));
+            }
+        }
+    }
+    removeCellPropertyKeys(library, cell);
+    if (getCurrentLibraryName() == library) {
+        const QList<QListWidgetItem *> items = m_ui->listGroups->findItems(cell, Qt::MatchExactly);
+        for (QListWidgetItem *item : items) {
+            delete m_ui->listGroups->takeItem(m_ui->listGroups->row(item));
+        }
+        if (getCurrentGroupName() == cell) {
+            m_ui->listViews->clear();
+        }
+    }
+    setStateChanged();
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    }
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("delete_cell(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(library),
+                              SessionLog::pyQuote(cell),
+                              deleteFiles ? QStringLiteral("True") : QStringLiteral("False")));
+    }
+    return true;
+}
+
+bool MainWindow::lmDeleteView(const QString &library,
+                              const QString &cell,
+                              const QString &view,
+                              bool deleteFiles,
+                              QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty() || view.isEmpty()) {
+        return lmFail(errorOut, tr("delete_view() needs a library, cell, and view."));
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+    const QString viewPath = getViewPath(library, cell, view);
+    if (deleteFiles && !viewPath.isEmpty() && QFileInfo(viewPath).exists()) {
+        info(tr("Removing view '%1'").arg(viewPath), false);
+        const QFileInfo fi(viewPath);
+        if (fi.isDir()) {
+            QDir(viewPath).removeRecursively();
+        } else {
+            QFile::remove(viewPath);
+        }
+    }
+    const QString key = getLibraryKeyPrefix() + library + "/" + cell + "/" + view;
+    if (m_properties->exists(key)) {
+        m_properties->remove(key);
+    }
+    if (getCurrentLibraryName() == library && getCurrentGroupName() == cell) {
+        loadViews(library, cell);
+    }
+    setStateChanged();
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFile(m_currentProjFile);
+    }
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("delete_view(%1, %2, %3, %4)")
+                         .arg(SessionLog::pyQuote(library),
+                              SessionLog::pyQuote(cell),
+                              SessionLog::pyQuote(view),
+                              deleteFiles ? QStringLiteral("True") : QStringLiteral("False")));
+    }
+    return true;
+}
+
+bool MainWindow::lmRenameLibrary(const QString &oldName, const QString &newName, QString *errorOut)
+{
+    if (oldName.isEmpty() || newName.isEmpty()) {
+        return lmFail(errorOut, tr("rename_library() needs the current and new names."));
+    }
+    if (pdkMemberLibraryNames().contains(oldName)) {
+        return lmFail(errorOut,
+                      tr("Cannot rename PDK library '%1' (would modify the PDK on disk).").arg(oldName));
+    }
+    QString err;
+    if (!renameLibraryInternal(oldName, newName, &err)) {
+        return lmFail(errorOut, err.isEmpty() ? tr("Failed to rename library.") : err);
+    }
+    loadLibraries();
+    applyPdkTreeGrouping();
+    if (QTreeWidgetItem *renamed = getTreeItemByName(newName)) {
+        m_ui->treeLibs->setCurrentItem(renamed);
+        populateLibraryBrowser(newName);
+    }
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("rename_library(%1, %2)")
+                         .arg(SessionLog::pyQuote(oldName), SessionLog::pyQuote(newName)));
+    }
+    info(tr("Library '%1' renamed to '%2'.").arg(oldName, newName), false);
+    return true;
+}
+
+bool MainWindow::lmCreateLibrary(const QString &library, const QString &path, QString *errorOut)
+{
+    if (library.isEmpty() || path.isEmpty()) {
+        return lmFail(errorOut, tr("create_library() needs a library name and a directory."));
+    }
+    if (m_currentProjFile.isEmpty()) {
+        return lmFail(errorOut, tr("No project file open."));
+    }
+    if (getTreeItemByName(library)) {
+        return lmFail(errorOut, tr("Library '%1' already exists.").arg(library));
+    }
+    const QString absPath = QFileInfo(path).absoluteFilePath();
+    if (!QDir().mkpath(absPath)) {
+        return lmFail(errorOut, tr("Failed to create library directory:\n%1").arg(absPath));
+    }
+
+    QTreeWidgetItem *item = new QTreeWidgetItem;
+    item->setText(0, library);
+    m_ui->treeLibs->addTopLevelItem(item);
+    setLibraryRootDirectory(library, absPath);
+    m_ui->treeLibs->setCurrentItem(item);
+    populateLibraryBrowser(library);
+    saveProjectFile(m_currentProjFile);
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_library(%1, %2)")
+                         .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(absPath)));
+    }
+    return true;
+}
+
+bool MainWindow::lmCreateCell(const QString &library, const QString &cell, QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty()) {
+        return lmFail(errorOut, tr("create_cell() needs a library and a cell."));
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+    const QString libPath = getLibraryPath(library);
+    if (libPath.isEmpty() || !QFileInfo(libPath).isDir()) {
+        return lmFail(errorOut, tr("Library path does not exist for '%1'.").arg(library));
+    }
+    const QString cellDir = QDir::toNativeSeparators(QDir(libPath).filePath(cell));
+    if (!QDir().mkpath(cellDir)) {
+        return lmFail(errorOut, tr("Failed to create cell directory '%1'.").arg(cellDir));
+    }
+    if (!lmSelect(library, QString(), QString(), errorOut)) {
+        return false;
+    }
+    if (m_ui->listGroups->findItems(cell, Qt::MatchExactly).isEmpty()) {
+        m_ui->listGroups->addItem(cell);
+        m_ui->listGroups->sortItems();
+    }
+    lmSelect(library, cell, QString(), errorOut);
+    setStateChanged();
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("create_cell(%1, %2)")
+                         .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(cell)));
+    }
+    return true;
+}
+
+bool MainWindow::lmCreateView(const QString &library,
+                              const QString &cell,
+                              const QString &view,
+                              QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty() || view.isEmpty()) {
+        return lmFail(errorOut, tr("create_view() needs a library, cell, and view."));
+    }
+    if (!lmSelect(library, cell, QString(), errorOut)) {
+        return false;
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+    if (getCurrentViews(library, cell).contains(view)) {
+        return lmFail(errorOut, tr("View '%1' already exists.").arg(view));
+    }
+
+    const QString kind = view.trimmed().toLower();
+    if (kind == QLatin1String("layout") || kind == QLatin1String("schematic")
+        || kind == QLatin1String("symbol")) {
+        createCoreView(kind);
+    } else if (kind == QLatin1String("gds")) {
+        addNewGdsView();
+    } else if (kind == QLatin1String("oas")) {
+        addNewOasView();
+    } else if (kind == QLatin1String("lstr")) {
+        addNewLStreamView();
+    } else if (kind == QLatin1String("spice")) {
+        addNewSpiceView();
+    } else if (kind == QLatin1String("emsetup")) {
+        addNewEmSetupView();
+    } else {
+        return lmFail(errorOut, tr("View '%1' is not supported.").arg(view));
+    }
+
+    if (!getCurrentViews(library, cell).contains(view) && getViewPath(library, cell, view).isEmpty()) {
+        return lmFail(errorOut, tr("Failed to create view '%1'.").arg(view));
+    }
+    return true;
+}

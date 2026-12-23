@@ -1,0 +1,17 @@
+#ifndef TST_LM_COMMANDS_H
+#define TST_LM_COMMANDS_H
+
+#include <QObject>
+
+class LmCommandsTest : public QObject
+{
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void menuCopyCellAndCommandShareOneLogLine();
+    void executeLmCommandCopiesCellWithoutSecondLog();
+    void lockedLibraryRejectsPaste();
+};
+
+#endif // TST_LM_COMMANDS_H

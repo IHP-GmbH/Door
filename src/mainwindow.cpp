@@ -6073,7 +6073,12 @@ void MainWindow::refreshPythonCompleter()
 {
     QStringList words = {
         QStringLiteral("room"), QStringLiteral("load"), QStringLiteral("define"),
-        QStringLiteral("undefine"), QStringLiteral("get_path"), QStringLiteral("import"), QStringLiteral("from"),
+        QStringLiteral("undefine"), QStringLiteral("get_path"), QStringLiteral("select"),
+        QStringLiteral("copy_library"), QStringLiteral("copy_cell"), QStringLiteral("copy_view"),
+        QStringLiteral("paste_library"), QStringLiteral("paste_cell"), QStringLiteral("paste_view"),
+        QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
+        QStringLiteral("rename_library"), QStringLiteral("create_library"), QStringLiteral("create_cell"),
+        QStringLiteral("create_view"), QStringLiteral("import"), QStringLiteral("from"),
         QStringLiteral("print"), QStringLiteral("True"), QStringLiteral("False"),
         QStringLiteral("None"), QStringLiteral("with"), QStringLiteral("as"),
         QStringLiteral("for"), QStringLiteral("in"), QStringLiteral("if"),
@@ -6219,7 +6224,12 @@ QStringList MainWindow::pythonCompletionSource(bool afterDot, const QString &rec
     if (!afterDot) {
         QStringList top = {
             QStringLiteral("room"), QStringLiteral("load"), QStringLiteral("define"),
-            QStringLiteral("undefine"), QStringLiteral("get_path"), QStringLiteral("print"),
+            QStringLiteral("undefine"), QStringLiteral("get_path"), QStringLiteral("select"),
+            QStringLiteral("copy_library"), QStringLiteral("copy_cell"), QStringLiteral("copy_view"),
+            QStringLiteral("paste_library"), QStringLiteral("paste_cell"), QStringLiteral("paste_view"),
+            QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
+            QStringLiteral("rename_library"), QStringLiteral("create_library"), QStringLiteral("create_cell"),
+            QStringLiteral("create_view"), QStringLiteral("print"),
             QStringLiteral("True"), QStringLiteral("False"), QStringLiteral("None"),
             QStringLiteral("import"), QStringLiteral("from"), QStringLiteral("with"),
             QStringLiteral("as"), QStringLiteral("for"), QStringLiteral("in"),
@@ -6613,24 +6623,31 @@ void MainWindow::onPythonLibmanCommand(const QJsonObject &cmd)
 
     const QString lib = cmd.value(QStringLiteral("library")).toString().trimmed();
     const QString path = cmd.value(QStringLiteral("path")).toString().trimmed();
-    if(op.isEmpty() || lib.isEmpty() || path.isEmpty()) {
-        error(tr("CML command missing cmd/library/path."), false);
-        return;
-    }
-
-    if(op == QLatin1String("define")) {
-        if(!registerViewFromCml(lib, path)) {
-            error(tr("define() failed for '%1' / '%2'.").arg(lib, path), false);
+    if (op == QLatin1String("define") || op == QLatin1String("undefine")) {
+        if(op.isEmpty() || lib.isEmpty() || path.isEmpty()) {
+            error(tr("CML command missing cmd/library/path."), false);
+            return;
         }
-        return;
-    }
-    if(op == QLatin1String("undefine")) {
+        if(op == QLatin1String("define")) {
+            if(!registerViewFromCml(lib, path)) {
+                error(tr("define() failed for '%1' / '%2'.").arg(lib, path), false);
+            }
+            return;
+        }
         if(!unregisterViewFromCml(lib, path)) {
             error(tr("undefine() failed for '%1' / '%2'.").arg(lib, path), false);
         }
         return;
     }
-    error(tr("Unknown CML command '%1'.").arg(op), false);
+
+    QString lmError;
+    const bool lmOk = executeLmCommand(cmd, &lmError);
+    if (m_pythonConsole) {
+        m_pythonConsole->replyLine(lmOk ? QStringLiteral("OK")
+                                        : QStringLiteral("ERROR: %1").arg(lmError.isEmpty()
+                                                                              ? tr("Library Manager command failed.")
+                                                                              : lmError));
+    }
 }
 
 void MainWindow::saveProjectFileQuiet(const QString &fileName)
@@ -7146,25 +7163,13 @@ void MainWindow::on_treeLibs_itemChanged(QTreeWidgetItem *item, int column)
     }
 
     QString err;
-    if(!renameLibraryInternal(oldName, newName, &err)) {
-        error(err.isEmpty() ? tr("Failed to rename library.") : err, false);
+    if(!lmRenameLibrary(oldName, newName, &err)) {
         QSignalBlocker blocker(m_ui->treeLibs);
         item->setText(column, oldName);
         return;
     }
 
-    logLmCommand(QStringLiteral("rename_library(%1, %2)")
-                     .arg(SessionLog::pyQuote(oldName), SessionLog::pyQuote(newName)));
-
     m_itemText = newName;
-    loadLibraries();
-    applyPdkTreeGrouping();
-    if(QTreeWidgetItem *renamed = getTreeItemByName(newName)) {
-        m_ui->treeLibs->setCurrentItem(renamed);
-        populateLibraryBrowser(newName);
-    }
-
-    info(tr("Library '%1' renamed to '%2'.").arg(oldName, newName), false);
 }
 
 /*!*******************************************************************************************************************
@@ -7925,23 +7930,11 @@ void MainWindow::renameSelectedLibrary()
     }
 
     QString err;
-    if(!renameLibraryInternal(oldLibName, newLibName, &err)) {
-        error(err.isEmpty() ? tr("Failed to rename library.") : err, false);
+    if(!lmRenameLibrary(oldLibName, newLibName, &err)) {
         return;
     }
 
-    logLmCommand(QStringLiteral("rename_library(%1, %2)")
-                     .arg(SessionLog::pyQuote(oldLibName), SessionLog::pyQuote(newLibName)));
-
     m_itemText = newLibName;
-    loadLibraries();
-    applyPdkTreeGrouping();
-    if(QTreeWidgetItem *renamed = getTreeItemByName(newLibName)) {
-        m_ui->treeLibs->setCurrentItem(renamed);
-        populateLibraryBrowser(newLibName);
-    }
-
-    info(tr("Library '%1' renamed to '%2'.").arg(oldLibName, newLibName), false);
 }
 
 namespace {

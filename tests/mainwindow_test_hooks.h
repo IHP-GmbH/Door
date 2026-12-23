@@ -9,6 +9,7 @@
 #include <QMap>
 #include <QPair>
 #include <QStringList>
+#include <QJsonObject>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
 
@@ -170,6 +171,25 @@ public:
     static void copySelectedGroup(MainWindow *w)
     {
         w->copySelectedGroup();
+    }
+
+    static bool lmSelect(MainWindow *w,
+                         const QString &library,
+                         const QString &cell,
+                         const QString &view,
+                         QString *errorOut)
+    {
+        return w->lmSelect(library, cell, view, errorOut);
+    }
+
+    static bool lmCopyCell(MainWindow *w, const QString &library, const QString &cell, QString *errorOut)
+    {
+        return w->lmCopyCell(library, cell, errorOut);
+    }
+
+    static bool executeLmCommand(MainWindow *w, const QJsonObject &cmd, QString *errorOut)
+    {
+        return w->executeLmCommand(cmd, errorOut);
     }
 
     static void pasteSelectedData(MainWindow *w)

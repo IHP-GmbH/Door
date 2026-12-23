@@ -40,6 +40,7 @@ SOURCES += \
     src/layoutedit.cpp \
     src/lstreamcellreader.cpp \
     src/mainwindow.cpp \
+    src/lmcommands.cpp \
     src/assistant/assistantmcp.cpp \
     src/assistant/assistantagent.cpp \
     src/assistant/assistantchatpanel.cpp \

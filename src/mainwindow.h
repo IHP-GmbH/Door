@@ -211,6 +211,51 @@ private slots:
     void                                onLogAnchorClicked(const QUrl &url);
     /*! Append a replayable Library Manager command to door.log. */
     void                                logLmCommand(const QString &command);
+    /*! Run one Library Manager command from the Command Line. Empty error means success. */
+    bool                                executeLmCommand(const QJsonObject &cmd, QString *errorOut);
+    bool                                lmFail(QString *errorOut, const QString &message);
+    bool                                lmSelect(const QString &library,
+                                                 const QString &cell,
+                                                 const QString &view,
+                                                 QString *errorOut);
+    bool                                lmCopyLibrary(const QString &library, QString *errorOut);
+    bool                                lmCopyCell(const QString &library, const QString &cell, QString *errorOut);
+    bool                                lmCopyView(const QString &library,
+                                                   const QString &cell,
+                                                   const QString &view,
+                                                   QString *errorOut);
+    bool                                lmPasteLibrary(const QString &library,
+                                                       const QString &newName,
+                                                       QString *errorOut);
+    bool                                lmPasteCell(const QString &cell,
+                                                    const QString &library,
+                                                    bool replace,
+                                                    QString *errorOut);
+    bool                                lmPasteView(const QString &library,
+                                                    const QString &cell,
+                                                    bool replace,
+                                                    QString *errorOut);
+    bool                                lmDeleteLibrary(const QString &library, bool deleteFiles, QString *errorOut);
+    bool                                lmDeleteCell(const QString &library,
+                                                     const QString &cell,
+                                                     bool deleteFiles,
+                                                     QString *errorOut);
+    bool                                lmDeleteView(const QString &library,
+                                                     const QString &cell,
+                                                     const QString &view,
+                                                     bool deleteFiles,
+                                                     QString *errorOut);
+    bool                                lmRenameLibrary(const QString &oldName,
+                                                        const QString &newName,
+                                                        QString *errorOut);
+    bool                                lmCreateLibrary(const QString &library,
+                                                        const QString &path,
+                                                        QString *errorOut);
+    bool                                lmCreateCell(const QString &library, const QString &cell, QString *errorOut);
+    bool                                lmCreateView(const QString &library,
+                                                     const QString &cell,
+                                                     const QString &view,
+                                                     QString *errorOut);
 
     void                                on_viewItemExpanded(QTreeWidgetItem *item);
     void                                renameSelectedLibrary();
@@ -732,6 +777,7 @@ private:
 
     QStringList                         m_copyData;                        /*!< Copy buffer: [name, path, ...] depending on COPY_STATE. */
     COPY_STATE                          m_currentCopyState     = NONE;     /*!< Current copy state (project/group/view). */
+    bool                                m_lmCommandFromConsole = false;    /*!< True while a Command Line LM call is running. */
 
     XorSelection                        m_xorFirst;                        /*!< First layout picked for XOR comparison. */
 

@@ -23,6 +23,12 @@
     <li><a href="#define"><code>define(library, path)</code></a> — register a view in the open project</li>
     <li><a href="#undefine"><code>undefine(library, path)</code></a> — drop a view registration</li>
     <li><a href="#load"><code>load(path)</code></a> — run a script in this session</li>
+    <li><a href="#select"><code>select(library, cell="", view="")</code></a> — select a library, cell, or view</li>
+    <li><a href="#copy"><code>copy_library</code> / <code>copy_cell</code> / <code>copy_view</code></a> — fill the copy buffer</li>
+    <li><a href="#paste"><code>paste_library</code> / <code>paste_cell</code> / <code>paste_view</code></a> — paste the copy buffer</li>
+    <li><a href="#delete"><code>delete_library</code> / <code>delete_cell</code> / <code>delete_view</code></a> — remove from the project</li>
+    <li><a href="#rename_library"><code>rename_library(library, new_name)</code></a> — rename a library</li>
+    <li><a href="#create"><code>create_library</code> / <code>create_cell</code> / <code>create_view</code></a> — create library objects</li>
   </ul>
 
   <h2 id="get_path"><span class="sig">get_path()</span></h2>
@@ -51,5 +57,36 @@ db = room.open(get_path())</pre>
   <h2 id="load"><span class="sig">load(path)</span></h2>
   <p>Runs a Python script in the current Command Line session. Names already bound in the session, including <code>room</code>, stay visible. The file is read as UTF-8.</p>
   <pre>load(r"C:/path/to/myscript.py")</pre>
+
+  <h2 id="select"><span class="sig">select(library, cell="", view="")</span></h2>
+  <p>Selects a library in the open project. Pass <code>cell</code> to select a cell, and <code>view</code> to select a view of that cell.</p>
+  <pre>select("ihp_sg13g2", "inv", "layout")</pre>
+
+  <h2 id="copy"><span class="sig">copy_library(library)</span></h2>
+  <p>Puts a library, cell, or view on the same copy buffer used by the Library Manager menus.</p>
+  <pre>copy_library("design")
+copy_cell("design", "inv")
+copy_view("design", "inv", "layout")</pre>
+
+  <h2 id="paste"><span class="sig">paste_cell(cell, library, replace=False)</span></h2>
+  <p>Pastes the current copy buffer. <code>paste_library(library, new_name="")</code> copies a library beside the source. <code>paste_view(library, cell, replace=False)</code> pastes into a cell. Locked PDK libraries reject the write.</p>
+  <pre>copy_cell("design", "inv")
+paste_cell("inv", "work")</pre>
+
+  <h2 id="delete"><span class="sig">delete_cell(library, cell, delete_files=True)</span></h2>
+  <p>Removes a library, cell, or view from the project. <code>delete_files=True</code> also deletes the files. PDK libraries stay protected.</p>
+  <pre>delete_view("work", "inv", "layout", False)
+delete_cell("work", "inv")
+delete_library("scratch")</pre>
+
+  <h2 id="rename_library"><span class="sig">rename_library(library, new_name)</span></h2>
+  <p>Renames a library in the tree, on disk when the folder name matches, and in the open <code>.projects</code> file.</p>
+  <pre>rename_library("work", "chip")</pre>
+
+  <h2 id="create"><span class="sig">create_view(library, cell, view)</span></h2>
+  <p><code>create_library(library, path)</code> creates a directory and registers it. <code>create_cell(library, cell)</code> creates the cell folder. <code>create_view</code> accepts <code>layout</code>, <code>schematic</code>, <code>symbol</code>, <code>gds</code>, <code>oas</code>, <code>lstr</code>, <code>spice</code>, or <code>emsetup</code>.</p>
+  <pre>create_library("work", r"C:/chips/work")
+create_cell("work", "inv")
+create_view("work", "inv", "layout")</pre>
 </body>
 </html>

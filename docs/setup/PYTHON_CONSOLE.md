@@ -50,6 +50,7 @@ The session namespace already has:
 | `define(library, path)` | Register an existing view with the open project (updates UI + `.projects`, no reload dialog) |
 | `undefine(library, path)` | Drop a view registration (file kept) |
 | `get_path()` | Selected view file, else the cell's preferred view, else library/PDK root. Forward slashes, so `db = room.open(get_path())` works on Windows |
+| `select` / `copy_*` / `paste_*` / `delete_*` / `rename_library` / `create_*` | Same Library Manager actions as the menus. PDK lock still blocks writes. Menu copy and `copy_cell(...)` each write one `door.log` line |
 
 If `import room` fails, a red warning appears in Messages; install bindings from the Room repo (`pip install ./python`) or set the env vars above.
 

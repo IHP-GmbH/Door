@@ -60,6 +60,7 @@ add_executable(tst_libman_gui
     tst_assistant_smoke.h
     tst_python_console.h
     tst_session_log.h
+    tst_lm_commands.h
     tst_roomapi_help.h
     tst_project_editor_dialogs.h
     tst_core_import_export.h
@@ -88,6 +89,7 @@ add_executable(tst_libman_gui
     tst_assistant_smoke.cpp
     tst_python_console.cpp
     tst_session_log.cpp
+    tst_lm_commands.cpp
     tst_roomapi_help.cpp
     tst_project_editor_dialogs.cpp
     tst_core_import_export.cpp
@@ -95,6 +97,7 @@ add_executable(tst_libman_gui
     tst_coverage_fillers.cpp
 
     ${LIBMAN_ROOT}/src/mainwindow.cpp
+    ${LIBMAN_ROOT}/src/lmcommands.cpp
     ${LIBMAN_ROOT}/src/python_console.cpp
     ${LIBMAN_ROOT}/src/sessionlog.cpp
     ${LIBMAN_ROOT}/src/libfileparser.cpp

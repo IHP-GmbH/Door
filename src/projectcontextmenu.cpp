@@ -604,9 +604,8 @@ void MainWindow::copySelectedProject()
 
     foreach(QTreeWidgetItem *item, items) {
         if(!item->text(0).isEmpty()) {
-            addProjectToBeCopied(item->text(0));
-            logLmCommand(QStringLiteral("copy_library(%1)")
-                             .arg(SessionLog::pyQuote(item->text(0))));
+            QString copyError;
+            lmCopyLibrary(item->text(0), &copyError);
         }
     }
 }
@@ -625,233 +624,67 @@ void MainWindow::pasteSelectedData()
     }
 
     if(isProjectCopied()) {
-        foreach(const QString &projName, m_copyData) {
-            QString key = getLibraryKeyPrefix() + projName;
-            QString projPath = m_properties->get<QString>(key);
-
-            if(QFileInfo(projPath).isDir()) {
-                QString targetName = generateCopyName(projName, QFileInfo(projPath).absolutePath());
-
-                QString libName = QFileInfo(targetName).completeBaseName();
-                logLmCommand(QStringLiteral("paste_library(%1, %2)")
-                                 .arg(SessionLog::pyQuote(projName), SessionLog::pyQuote(libName)));
-                info(QString("Coping '%1'' to '%2'...").arg(projName).arg(libName), false);
-
-                copyDir(projPath, targetName);
-
-                QTreeWidgetItem *item = new QTreeWidgetItem;
-                item->setText(0, libName);
-                item->setFlags(item->flags() | Qt::ItemIsEditable);
-                m_ui->treeLibs->addTopLevelItem(item);
-
-                key = getLibraryKeyPrefix() + libName;
-                m_properties->set(key, targetName);
-
-                setStateChanged();
+        const QStringList copied = m_copyData;
+        foreach(const QString &projName, copied) {
+            const QString projPath = getLibraryPath(projName);
+            if(!QFileInfo(projPath).isDir()) {
+                continue;
             }
+            const QString targetName = generateCopyName(projName, QFileInfo(projPath).absolutePath());
+            const QString libName = QFileInfo(targetName).completeBaseName();
+            QString pasteError;
+            lmPasteLibrary(projName, libName, &pasteError);
         }
     }
     else if(isGroupCopied()) {
-        // Door #40: cells live in <library>/<cell>/… (not <library>/<view>/<cell>.<view>).
-        if(m_copyData.count() != 2) {
-            error(tr("Copy buffer does not contain a cell."), false);
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-
-        const QString groupName = m_copyData[0];
-        const QString srcCellDir = m_copyData[1];
-        if(!QFileInfo(srcCellDir).isDir()) {
-            error(tr("Copied cell folder no longer exists:\n%1").arg(srcCellDir), false);
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-
+        const QString groupName = m_copyData.value(0);
+        const QString srcCellDir = m_copyData.value(1);
         const QString tarLibName = getCurrentLibraryName();
-        const QString tarLibPath = getCurrentLibraryPath();
-        if(refuseIfPdkLibraryLocked(tarLibName)) {
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-        if(tarLibName.isEmpty() || !QFileInfo(tarLibPath).isDir()) {
-            error(tr("Select a directory library as the paste target."), false);
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-
-        const QString destCellDir =
-            QDir::toNativeSeparators(QDir(tarLibPath).filePath(groupName));
-        if(emSetupPathsOverlap(srcCellDir, destCellDir)) {
-            error(tr("Source and destination cell folders overlap. Nothing was changed:\n%1")
-                      .arg(destCellDir),
-                  false);
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-
+        const QString tarLibPath = getLibraryPath(tarLibName);
+        const QString destCellDir = QDir::toNativeSeparators(QDir(tarLibPath).filePath(groupName));
+        bool replace = false;
         if(QDir(destCellDir).exists()) {
             if(!askForFileReplacement()) {
                 m_copyData.clear();
                 m_currentCopyState = NONE;
                 return;
             }
-            QString copyErr;
-            if(!replaceDirFromCopy(srcCellDir, destCellDir, &copyErr)) {
-                error(copyErr.isEmpty()
-                          ? tr("Failed to paste cell into:\n%1").arg(destCellDir)
-                          : copyErr,
-                      false);
-                m_copyData.clear();
-                m_currentCopyState = NONE;
-                return;
-            }
-        } else {
-            copyDir(srcCellDir, destCellDir);
-            if(!QDir(destCellDir).exists()) {
-                error(tr("Failed to paste cell into:\n%1").arg(destCellDir), false);
-                m_copyData.clear();
-                m_currentCopyState = NONE;
-                return;
-            }
+            replace = true;
         }
-
-        logLmCommand(QStringLiteral("paste_cell(%1, %2)")
-                         .arg(SessionLog::pyQuote(groupName), SessionLog::pyQuote(tarLibName)));
-        info(tr("Pasted cell '%1' into library '%2'.").arg(groupName, tarLibName), false);
-        loadGroups(tarLibName);
-        for(int i = 0; i < m_ui->listGroups->count(); ++i) {
-            QListWidgetItem *item = m_ui->listGroups->item(i);
-            if(item && item->text() == groupName) {
-                m_ui->listGroups->setCurrentItem(item);
-                loadViews(tarLibName, groupName);
-                break;
-            }
-        }
-        setStateChanged();
+        QString pasteError;
+        lmPasteCell(groupName, tarLibName, replace, &pasteError);
+        Q_UNUSED(srcCellDir);
     }
     else if(isViewCopied()) {
         const QString tarLibName = getCurrentLibraryName();
         const QString tarGroupName = getCurrentGroupName();
-        if(refuseIfPdkLibraryLocked(tarLibName)) {
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-        if(tarLibName.isEmpty() || tarGroupName.isEmpty()) {
-            error(tr("Select a target cell before pasting a view."), false);
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-
-        const QString cellDir = getCurrentGroupPath(QString(), true);
-        if(!QFileInfo(cellDir).isDir()) {
-            error(tr("Cannot resolve target cell folder for '%1/%2'.")
-                      .arg(tarLibName, tarGroupName),
-                  false);
-            m_copyData.clear();
-            m_currentCopyState = NONE;
-            return;
-        }
-
-        int pasted = 0;
-        foreach(const QString &viewPath, m_copyData) {
-            const QFileInfo srcFi(viewPath);
-            if(!srcFi.exists()) {
-                error(tr("Copied view no longer exists:\n%1").arg(viewPath), false);
-                continue;
-            }
-
+        bool replace = false;
+        for(const QString &viewPath : m_copyData) {
             QString srcGroup;
             QString srcView;
             resolveCellViewFromPath(viewPath, &srcGroup, &srcView);
-            if(srcGroup.isEmpty()) {
-                srcGroup = srcFi.completeBaseName();
-            }
-
+            const QString cellDir = getCurrentGroupPath(QString(), true);
             QString destPath;
+            const QFileInfo srcFi(viewPath);
             if(srcFi.isDir() || isEmSetupViewName(srcView)) {
                 destPath = emSetupDirPath(cellDir, tarGroupName);
-            } else if(viewPath.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive)
-                      && !srcView.isEmpty()) {
-                destPath = QDir::toNativeSeparators(
-                    roomViewFilePath(cellDir, tarGroupName, srcView));
+            } else if(viewPath.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive) && !srcView.isEmpty()) {
+                destPath = QDir::toNativeSeparators(roomViewFilePath(cellDir, tarGroupName, srcView));
             } else {
-                // Keep the native suffix (sch/sym/gds/…); rename cell prefix to target.
-                QString destName = srcFi.fileName();
-                if(!srcGroup.isEmpty()
-                   && destName.startsWith(srcGroup + QLatin1Char('.'), Qt::CaseInsensitive)) {
-                    destName = tarGroupName + destName.mid(srcGroup.size());
-                } else {
-                    const QString suffix = srcFi.completeSuffix();
-                    destName = tarGroupName
-                        + (suffix.isEmpty() ? QString()
-                                            : (QLatin1Char('.') + suffix));
-                }
-                destPath = QDir::toNativeSeparators(QDir(cellDir).filePath(destName));
+                destPath = QDir::toNativeSeparators(QDir(cellDir).filePath(srcFi.fileName()));
             }
-
-            if(emSetupPathsOverlap(viewPath, destPath)) {
-                error(tr("Source and destination overlap. Nothing was changed:\n%1")
-                          .arg(destPath),
-                      false);
-                continue;
+            if(QFileInfo::exists(destPath)) {
+                if(!askForFileReplacement()) {
+                    m_copyData.clear();
+                    m_currentCopyState = NONE;
+                    return;
+                }
+                replace = true;
+                break;
             }
-
-            if(srcFi.isDir()) {
-                if(QDir(destPath).exists()) {
-                    if(!askForFileReplacement()) {
-                        continue;
-                    }
-                    QString copyErr;
-                    if(!replaceDirFromCopy(viewPath, destPath, &copyErr)) {
-                        error(copyErr.isEmpty()
-                                  ? tr("Failed to paste view into:\n%1").arg(destPath)
-                                  : copyErr,
-                              false);
-                        continue;
-                    }
-                } else {
-                    copyDir(viewPath, destPath);
-                    if(!QDir(destPath).exists()) {
-                        error(tr("Failed to paste view into:\n%1").arg(destPath), false);
-                        continue;
-                    }
-                }
-            } else {
-                if(QFileInfo::exists(destPath)) {
-                    if(!askForFileReplacement()) {
-                        continue;
-                    }
-                    QFile::remove(destPath);
-                }
-                if(!QFile::copy(viewPath, destPath) || !QFileInfo::exists(destPath)) {
-                    error(tr("Failed to paste view '%1' to '%2'")
-                              .arg(viewPath, destPath),
-                          false);
-                    continue;
-                }
-            }
-
-            logLmCommand(QStringLiteral("paste_view(%1, %2, %3)")
-                             .arg(SessionLog::pyQuote(tarLibName),
-                                  SessionLog::pyQuote(tarGroupName),
-                                  SessionLog::pyQuote(destPath)));
-            info(tr("Pasted view '%1' to '%2'").arg(viewPath, destPath), false);
-            ++pasted;
-            setStateChanged();
         }
-
-        if(pasted == 0) {
-            error(tr("Nothing was pasted."), false);
-        } else {
-            loadViews(tarLibName, tarGroupName);
-        }
+        QString pasteError;
+        lmPasteView(tarLibName, tarGroupName, replace, &pasteError);
     }
 
     m_copyData.clear();
@@ -908,6 +741,8 @@ void MainWindow::addNewProject()
         } else {
             setStateChanged();
         }
+        logLmCommand(QStringLiteral("create_library(%1, %2)")
+                         .arg(SessionLog::pyQuote(libName), SessionLog::pyQuote(projName)));
     }
 
 #if QT_VERSION >= 0x050000
@@ -966,28 +801,37 @@ void MainWindow::removeSelectedProject()
 
     bool changed = false;
     for(const QString &libName : libNames) {
+        bool topLevel = false;
+        for(int j = 0; j < m_ui->treeLibs->topLevelItemCount(); ++j) {
+            QTreeWidgetItem *item = m_ui->treeLibs->topLevelItem(j);
+            if(item && item->text(0) == libName && !item->childCount()) {
+                topLevel = true;
+                break;
+            }
+        }
+        if(topLevel) {
+            QString deleteError;
+            if(lmDeleteLibrary(libName, deleteProject, &deleteError)) {
+                changed = true;
+            }
+            continue;
+        }
+
         const QString libPath = getLibraryPath(libName);
-        logLmCommand(QStringLiteral("delete_library(%1)")
-                         .arg(SessionLog::pyQuote(libName)));
+        logLmCommand(QStringLiteral("delete_library(%1, %2)")
+                         .arg(SessionLog::pyQuote(libName),
+                              deleteProject ? QStringLiteral("True") : QStringLiteral("False")));
 
         for(int j = 0; j < m_ui->treeLibs->topLevelItemCount(); ++j) {
             QTreeWidgetItem *item = m_ui->treeLibs->topLevelItem(j);
-            if(!item) {
+            if(!item || !item->childCount()) {
                 continue;
             }
-
-            if(item->text(0) == libName && !item->childCount()) {
-                delete m_ui->treeLibs->takeTopLevelItem(j);
-                break;
-            }
-
-            if(item->childCount()) {
-                for(int k = 0; k < item->childCount(); ++k) {
-                    QTreeWidgetItem *child = item->child(k);
-                    if(child && child->text(0) == libName) {
-                        delete item->takeChild(k);
-                        break;
-                    }
+            for(int k = 0; k < item->childCount(); ++k) {
+                QTreeWidgetItem *child = item->child(k);
+                if(child && child->text(0) == libName) {
+                    delete item->takeChild(k);
+                    break;
                 }
             }
         }

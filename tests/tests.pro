@@ -46,6 +46,7 @@ SOURCES += \
     $$PWD/../src/layoutedit.cpp \
     $$PWD/../src/lstreamcellreader.cpp \
     $$PWD/../src/mainwindow.cpp \
+    $$PWD/../src/lmcommands.cpp \
     $$PWD/../src/assistant/assistantmcp.cpp \
     $$PWD/../src/assistant/assistantagent.cpp \
     $$PWD/../src/assistant/assistantchatpanel.cpp \
@@ -140,6 +141,7 @@ SOURCES += \
     tst_assistant_smoke.cpp \
     tst_python_console.cpp \
     tst_session_log.cpp \
+    tst_lm_commands.cpp \
     tst_roomapi_help.cpp \
     tst_project_editor_dialogs.cpp \
     tst_core_import_export.cpp \
@@ -227,6 +229,7 @@ HEADERS += \
     tst_assistant_smoke.h \
     tst_python_console.h \
     tst_session_log.h \
+    tst_lm_commands.h \
     tst_roomapi_help.h \
     tst_project_editor_dialogs.h \
     tst_core_import_export.h \
