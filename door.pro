@@ -235,14 +235,16 @@ include(capnp_deps_finalize.pri)
 CONSOLE_DST = $$OUT_PWD
 !isEmpty(DESTDIR): CONSOLE_DST = $$OUT_PWD/$$DESTDIR
 win32 {
-    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$shell_path($$CONSOLE_DST/python) mkdir $$shell_path($$CONSOLE_DST/python))$$escape_expand(\\n\\t)
-    QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$shell_path($$LIBMAN_ROOT/python/door_console.py) $$shell_path($$CONSOLE_DST/python/door_console.py))$$escape_expand(\\n\\t)
-    QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$shell_path($$LIBMAN_ROOT/python/libman_console.py) $$shell_path($$CONSOLE_DST/python/libman_console.py))$$escape_expand(\\n\\t)
-    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$system_path($$CONSOLE_DST/docs/cml)\\ mkdir $$system_path($$CONSOLE_DST/docs/cml)\\)$$escape_expand(\\n\\t)
-    QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$shell_path($$LIBMAN_ROOT/docs/cml/command_line.html) $$shell_path($$CONSOLE_DST/docs/cml/command_line.html))$$escape_expand(\\n\\t)
-    # Use native Windows paths — shell_path(/D/...) breaks xcopy (/D is a switch).
-    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$system_path($$CONSOLE_DST/agent-skills)\\ mkdir $$system_path($$CONSOLE_DST/agent-skills)\\)$$escape_expand(\\n\\t)
-    QMAKE_POST_LINK += $$quote(cmd //c xcopy /E /I /Y $$system_path($$LIBMAN_ROOT/resources/agent-skills)\\* $$system_path($$CONSOLE_DST/agent-skills)\\)$$escape_expand(\\n\\t)
+    # GitHub bash qmake turns shell_path() into /D/a/... . cmd //c then treats
+    # the /c in docs/cml as its /c switch and tries to run "ml".
+    # Use native backslash paths, and do not end a recipe path with \.
+    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$system_path($$CONSOLE_DST/python) mkdir $$system_path($$CONSOLE_DST/python))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$system_path($$LIBMAN_ROOT/python/door_console.py) $$system_path($$CONSOLE_DST/python/door_console.py))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$system_path($$LIBMAN_ROOT/python/libman_console.py) $$system_path($$CONSOLE_DST/python/libman_console.py))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$system_path($$CONSOLE_DST/docs/cml) mkdir $$system_path($$CONSOLE_DST/docs/cml))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c copy /Y $$system_path($$LIBMAN_ROOT/docs/cml/command_line.html) $$system_path($$CONSOLE_DST/docs/cml/command_line.html))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c if not exist $$system_path($$CONSOLE_DST/agent-skills) mkdir $$system_path($$CONSOLE_DST/agent-skills))$$escape_expand(\\n\\t)
+    QMAKE_POST_LINK += $$quote(cmd //c xcopy /E /I /Y $$system_path($$LIBMAN_ROOT/resources/agent-skills)\\* $$system_path($$CONSOLE_DST/agent-skills))$$escape_expand(\\n\\t)
 } else {
     QMAKE_POST_LINK += $$quote(mkdir -p $$shell_path($$CONSOLE_DST/python) && cp -f $$shell_path($$LIBMAN_ROOT/python/door_console.py) $$shell_path($$CONSOLE_DST/python/door_console.py) && cp -f $$shell_path($$LIBMAN_ROOT/python/libman_console.py) $$shell_path($$CONSOLE_DST/python/libman_console.py))$$escape_expand(\\n\\t)
     QMAKE_POST_LINK += $$quote(mkdir -p $$shell_path($$CONSOLE_DST/docs/cml) && cp -f $$shell_path($$LIBMAN_ROOT/docs/cml/command_line.html) $$shell_path($$CONSOLE_DST/docs/cml/command_line.html))$$escape_expand(\\n\\t)
