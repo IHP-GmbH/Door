@@ -16,6 +16,8 @@ private slots:
     void replayStopsOnFirstError();
     void renameCellAndViewUpdatesDiskAndProject();
     void lockedLibraryRejectsRename();
+    void renameCellUpdatesRoomInstances();
+    void renameCellCanKeepOldInstances();
 };
 
 #endif // TST_LM_COMMANDS_H

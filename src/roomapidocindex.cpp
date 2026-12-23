@@ -229,7 +229,7 @@ void RoomApiDocIndex::addSeedEntries()
         {QStringLiteral("rename_library"), QStringLiteral("rename_library(library, new_name)"), cmlFile,
          cmlHelp.isEmpty() ? QString() : QStringLiteral("rename_library"),
          QStringLiteral("Door Command Line: rename a library")},
-        {QStringLiteral("rename_cell"), QStringLiteral("rename_cell(library, cell, new_name)"), cmlFile,
+        {QStringLiteral("rename_cell"), QStringLiteral("rename_cell(library, cell, new_name, update_instances=True)"), cmlFile,
          cmlHelp.isEmpty() ? QString() : QStringLiteral("rename_cell"),
          QStringLiteral("Door Command Line: rename a cell")},
         {QStringLiteral("rename_view"), QStringLiteral("rename_view(library, cell, view, new_name)"), cmlFile,

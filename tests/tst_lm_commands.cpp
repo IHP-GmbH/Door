@@ -17,7 +17,15 @@
 #include <QTreeWidgetItem>
 #include <QtTest/QtTest>
 
+#include <exception>
 #include <memory>
+
+#ifndef LIBMAN_NO_ROOM
+#include "database.h"
+#include "instance.h"
+#include "lib.h"
+#include "transform.h"
+#endif
 
 namespace
 {
@@ -91,6 +99,60 @@ QString readLog(const QString &dir)
     }
     return QString::fromUtf8(file.readAll());
 }
+
+bool writeRoomView(const QString &path,
+                   const QString &cellName,
+                   const QString &viewName,
+                   const QString &instanceCell = QString())
+{
+#ifdef LIBMAN_NO_ROOM
+    Q_UNUSED(cellName);
+    Q_UNUSED(viewName);
+    Q_UNUSED(instanceCell);
+    QFile file(path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        return false;
+    }
+    file.write("room");
+    return true;
+#else
+    room::ViewType view = room::ViewType::Layout;
+    if (viewName == QLatin1String("schematic")) {
+        view = room::ViewType::Schematic;
+    } else if (viewName == QLatin1String("symbol")) {
+        view = room::ViewType::Symbol;
+    }
+    try {
+        room::Database db;
+        db.setFileView(view);
+        room::Cell &cell = db.lib().getOrCreateCell(cellName.toStdString());
+        room::CellContent &content = cell.getOrCreateContent(view, 1000.0);
+        if (!instanceCell.isEmpty()) {
+            content.block().instances().push_back(
+                room::Instance(instanceCell.toStdString(), room::Transform()));
+        }
+        db.saveToFile(path.toStdString(), view);
+        return QFileInfo::exists(path);
+    } catch (const std::exception &) {
+        return false;
+    }
+#endif
+}
+
+#ifndef LIBMAN_NO_ROOM
+QString firstInstanceMaster(const QString &path)
+{
+    room::Database db = room::Database::loadFromFile(path.toStdString());
+    for (const room::Cell &cell : db.lib().cells()) {
+        for (const room::CellContent &content : cell.contents()) {
+            if (!content.block().instances().empty()) {
+                return QString::fromStdString(content.block().instances().front().cellName());
+            }
+        }
+    }
+    return QString();
+}
+#endif
 
 int countCopyCellLines(const QString &logText)
 {
@@ -303,10 +365,9 @@ void LmCommandsTest::renameCellAndViewUpdatesDiskAndProject()
 
     const QString cellDir = QDir(libDir).filePath(QStringLiteral("inv"));
     QVERIFY(QDir().mkpath(cellDir));
-    QFile layout(QDir(cellDir).filePath(QStringLiteral("inv.layout.room")));
-    QVERIFY(layout.open(QIODevice::WriteOnly));
-    layout.write("room");
-    layout.close();
+    QVERIFY(writeRoomView(QDir(cellDir).filePath(QStringLiteral("inv.layout.room")),
+                          QStringLiteral("inv"),
+                          QStringLiteral("layout")));
     QFile gds(QDir(cellDir).filePath(QStringLiteral("inv.gds")));
     QVERIFY(gds.open(QIODevice::WriteOnly));
     gds.write("gds");
@@ -401,4 +462,99 @@ void LmCommandsTest::lockedLibraryRejectsRename()
     QVERIFY(!error.isEmpty());
     QVERIFY(QFileInfo(cellDir).isDir());
     QVERIFY(!QFileInfo(pdkRoot + QStringLiteral("/libs.ref/demo_lib/inv2")).exists());
+}
+
+void LmCommandsTest::renameCellUpdatesRoomInstances()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("instlib"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("instlib"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    const QString leafDir = QDir(libDir).filePath(QStringLiteral("inv"));
+    const QString topDir = QDir(libDir).filePath(QStringLiteral("top"));
+    QVERIFY(QDir().mkpath(leafDir));
+    QVERIFY(QDir().mkpath(topDir));
+    QVERIFY(writeRoomView(QDir(leafDir).filePath(QStringLiteral("inv.schematic.room")),
+                          QStringLiteral("inv"),
+                          QStringLiteral("schematic")));
+    QVERIFY(writeRoomView(QDir(topDir).filePath(QStringLiteral("top.schematic.room")),
+                          QStringLiteral("top"),
+                          QStringLiteral("schematic"),
+                          QStringLiteral("inv")));
+    QFile native(QDir(topDir).filePath(QStringLiteral("top.sch")));
+    QVERIFY(native.open(QIODevice::WriteOnly | QIODevice::Text));
+    native.write("X1 inv\n");
+    native.close();
+
+    QJsonObject renameCell;
+    renameCell.insert(QStringLiteral("cmd"), QStringLiteral("rename_cell"));
+    renameCell.insert(QStringLiteral("library"), QStringLiteral("instlib"));
+    renameCell.insert(QStringLiteral("cell"), QStringLiteral("inv"));
+    renameCell.insert(QStringLiteral("new_name"), QStringLiteral("inv2"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), renameCell, &error), qPrintable(error));
+
+#ifndef LIBMAN_NO_ROOM
+    QCOMPARE(firstInstanceMaster(QDir(topDir).filePath(QStringLiteral("top.schematic.room"))),
+             QStringLiteral("inv2"));
+#endif
+    QFile nativeRead(QDir(topDir).filePath(QStringLiteral("top.sch")));
+    QVERIFY(nativeRead.open(QIODevice::ReadOnly | QIODevice::Text));
+    QVERIFY(QString::fromUtf8(nativeRead.readAll()).contains(QStringLiteral("inv")));
+}
+
+void LmCommandsTest::renameCellCanKeepOldInstances()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("keeplib"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("keeplib"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    const QString leafDir = QDir(libDir).filePath(QStringLiteral("inv"));
+    const QString topDir = QDir(libDir).filePath(QStringLiteral("top"));
+    QVERIFY(QDir().mkpath(leafDir));
+    QVERIFY(QDir().mkpath(topDir));
+    QVERIFY(writeRoomView(QDir(leafDir).filePath(QStringLiteral("inv.schematic.room")),
+                          QStringLiteral("inv"),
+                          QStringLiteral("schematic")));
+    QVERIFY(writeRoomView(QDir(topDir).filePath(QStringLiteral("top.schematic.room")),
+                          QStringLiteral("top"),
+                          QStringLiteral("schematic"),
+                          QStringLiteral("inv")));
+
+    QJsonObject renameCell;
+    renameCell.insert(QStringLiteral("cmd"), QStringLiteral("rename_cell"));
+    renameCell.insert(QStringLiteral("library"), QStringLiteral("keeplib"));
+    renameCell.insert(QStringLiteral("cell"), QStringLiteral("inv"));
+    renameCell.insert(QStringLiteral("new_name"), QStringLiteral("inv2"));
+    renameCell.insert(QStringLiteral("update_instances"), false);
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), renameCell, &error), qPrintable(error));
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2"))).isDir());
+
+#ifndef LIBMAN_NO_ROOM
+    QCOMPARE(firstInstanceMaster(QDir(topDir).filePath(QStringLiteral("top.schematic.room"))),
+             QStringLiteral("inv"));
+#endif
 }

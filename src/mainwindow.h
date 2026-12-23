@@ -251,6 +251,7 @@ private slots:
     bool                                lmRenameCell(const QString &library,
                                                      const QString &cell,
                                                      const QString &newName,
+                                                     bool updateInstances,
                                                      QString *errorOut);
     bool                                lmRenameView(const QString &library,
                                                      const QString &cell,
@@ -262,6 +263,12 @@ private slots:
                                                                const QString &oldName,
                                                                const QString &newName,
                                                                QString *errorOut);
+    bool                                updateRoomInstancesAfterCellRename(const QString &library,
+                                                                           const QString &oldName,
+                                                                           const QString &newName,
+                                                                           QString *errorOut);
+    void                                reportNativeFilesKeepingCellName(const QString &library,
+                                                                         const QString &oldName);
     bool                                lmCreateLibrary(const QString &library,
                                                         const QString &path,
                                                         QString *errorOut);

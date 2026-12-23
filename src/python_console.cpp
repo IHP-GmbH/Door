@@ -90,8 +90,8 @@ def delete_view(library, cell, view, delete_files=True):
 def rename_library(library, new_name):
     return _lm_call("rename_library", library=str(library), new_name=str(new_name))
 
-def rename_cell(library, cell, new_name):
-    return _lm_call("rename_cell", library=str(library), cell=str(cell), new_name=str(new_name))
+def rename_cell(library, cell, new_name, update_instances=True):
+    return _lm_call("rename_cell", library=str(library), cell=str(cell), new_name=str(new_name), update_instances=bool(update_instances))
 
 def rename_view(library, cell, view, new_name):
     return _lm_call("rename_view", library=str(library), cell=str(cell), view=str(view), new_name=str(new_name))

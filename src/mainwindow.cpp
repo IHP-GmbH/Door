@@ -8008,7 +8008,7 @@ void MainWindow::renameSelectedCell()
     }
 
     QString err;
-    lmRenameCell(library, cell, newName, &err);
+    lmRenameCell(library, cell, newName, true, &err);
 }
 
 void MainWindow::renameSelectedView()

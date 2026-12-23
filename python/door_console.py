@@ -130,9 +130,15 @@ def rename_library(library, new_name):
     return _lm_call("rename_library", library=str(library), new_name=str(new_name))
 
 
-def rename_cell(library, cell, new_name):
-    """Rename a cell folder, view files named after the cell, .projects, and category files."""
-    return _lm_call("rename_cell", library=str(library), cell=str(cell), new_name=str(new_name))
+def rename_cell(library, cell, new_name, update_instances=True):
+    """Rename a cell. update_instances rewrites ROOM masters in this library."""
+    return _lm_call(
+        "rename_cell",
+        library=str(library),
+        cell=str(cell),
+        new_name=str(new_name),
+        update_instances=bool(update_instances),
+    )
 
 
 def rename_view(library, cell, view, new_name):

@@ -7,6 +7,7 @@
 #include "room/room_path_utils.h"
 
 #include <QDir>
+#include <QDirIterator>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -27,6 +28,7 @@
 
 #ifndef LIBMAN_NO_ROOM
 #include "database.h"
+#include "instance.h"
 #include "lib.h"
 #endif
 
@@ -181,7 +183,7 @@ bool MainWindow::executeLmCommand(const QJsonObject &cmd, QString *errorOut)
     } else if (op == QLatin1String("rename_library")) {
         ok = lmRenameLibrary(library, newName, errorOut);
     } else if (op == QLatin1String("rename_cell")) {
-        ok = lmRenameCell(library, cell, newName, errorOut);
+        ok = lmRenameCell(library, cell, newName, jsonFlag(cmd, "update_instances", true), errorOut);
     } else if (op == QLatin1String("rename_view")) {
         ok = lmRenameView(library, cell, view, newName, errorOut);
     } else if (op == QLatin1String("create_library")) {
@@ -763,6 +765,7 @@ bool MainWindow::renameRoomCellIdentity(const QString &roomPath,
 bool MainWindow::lmRenameCell(const QString &library,
                               const QString &cell,
                               const QString &newName,
+                              bool updateInstances,
                               QString *errorOut)
 {
     if (library.isEmpty() || cell.isEmpty() || newName.isEmpty()) {
@@ -909,6 +912,14 @@ bool MainWindow::lmRenameCell(const QString &library,
         setStateChanged();
     }
 
+    if (updateInstances) {
+        if (!updateRoomInstancesAfterCellRename(library, cell, newName, errorOut)) {
+            syncCoreLockWatches();
+            return false;
+        }
+    }
+    reportNativeFilesKeepingCellName(library, cell);
+
     if (getCurrentLibraryName() == library) {
         loadGroups(library);
         lmSelect(library, newName, QString(), errorOut);
@@ -916,11 +927,113 @@ bool MainWindow::lmRenameCell(const QString &library,
     syncCoreLockWatches();
 
     if (!m_lmCommandFromConsole) {
-        logLmCommand(QStringLiteral("rename_cell(%1, %2, %3)")
-                         .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(cell), SessionLog::pyQuote(newName)));
+        if (updateInstances) {
+            logLmCommand(QStringLiteral("rename_cell(%1, %2, %3)")
+                             .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(cell), SessionLog::pyQuote(newName)));
+        } else {
+            logLmCommand(QStringLiteral("rename_cell(%1, %2, %3, False)")
+                             .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(cell), SessionLog::pyQuote(newName)));
+        }
     }
     info(tr("Cell '%1' renamed to '%2'.").arg(cell, newName), false);
     return true;
+}
+
+bool MainWindow::updateRoomInstancesAfterCellRename(const QString &library,
+                                                    const QString &oldName,
+                                                    const QString &newName,
+                                                    QString *errorOut)
+{
+#ifdef LIBMAN_NO_ROOM
+    Q_UNUSED(library);
+    Q_UNUSED(oldName);
+    Q_UNUSED(newName);
+    Q_UNUSED(errorOut);
+    info(tr("ROOM instance update skipped: this build has no ROOM."), false);
+    return true;
+#else
+    const QString libPath = getLibraryPath(library);
+    if (libPath.isEmpty()) {
+        return true;
+    }
+
+    QStringList roomFiles;
+    QDirIterator it(libPath, QStringList() << QStringLiteral("*.room"), QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        QString groupName;
+        QString viewName;
+        if (!resolveCellViewFromPath(path, &groupName, &viewName)) {
+            continue;
+        }
+        const QString view = viewName.trimmed().toLower();
+        if (view != QLatin1String("schematic") && view != QLatin1String("layout")
+            && view != QLatin1String("symbol")) {
+            continue;
+        }
+        roomFiles << path;
+    }
+
+    const std::string oldMaster = oldName.toStdString();
+    const std::string newMaster = newName.toStdString();
+    for (const QString &roomPath : roomFiles) {
+        try {
+            room::Database db = room::Database::loadFromFile(roomPath.toStdString());
+            bool changed = false;
+            for (room::Cell &designCell : db.lib().cells()) {
+                for (room::CellContent &content : designCell.contents()) {
+                    for (room::Instance &instance : content.block().instances()) {
+                        if (instance.cellName() == oldMaster) {
+                            instance.setCellName(newMaster);
+                            changed = true;
+                        }
+                    }
+                }
+            }
+            if (changed) {
+                db.saveToFile(roomPath.toStdString(), db.fileView());
+            }
+        } catch (const std::exception &ex) {
+            return lmFail(errorOut, tr("Failed to update instances in %1: %2")
+                                        .arg(roomPath, QString::fromUtf8(ex.what())));
+        }
+    }
+    return true;
+#endif
+}
+
+void MainWindow::reportNativeFilesKeepingCellName(const QString &library, const QString &oldName)
+{
+    const QString libPath = getLibraryPath(library);
+    if (libPath.isEmpty() || oldName.isEmpty()) {
+        return;
+    }
+
+    const QByteArray needle = oldName.toUtf8();
+    QStringList leftovers;
+    QDirIterator it(libPath, QDir::Files, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QString suffix = QFileInfo(path).suffix().trimmed().toLower();
+        if (suffix != QLatin1String("gds") && suffix != QLatin1String("gdsii")
+            && suffix != QLatin1String("gds2") && suffix != QLatin1String("oas")
+            && suffix != QLatin1String("oasis") && suffix != QLatin1String("sch")
+            && suffix != QLatin1String("sym") && suffix != QLatin1String("qsch")) {
+            continue;
+        }
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            continue;
+        }
+        const QByteArray bytes = file.readAll();
+        if (bytes.contains(needle)) {
+            leftovers << QDir::fromNativeSeparators(path);
+        }
+    }
+    if (!leftovers.isEmpty()) {
+        leftovers.sort();
+        info(tr("Native files still using '%1': %2").arg(oldName, leftovers.join(QStringLiteral(", "))), false);
+    }
 }
 
 bool MainWindow::lmRenameView(const QString &library,
@@ -1363,6 +1476,7 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
         cmd.insert(QStringLiteral("library"), textArg(0));
         cmd.insert(QStringLiteral("cell"), textArg(1));
         cmd.insert(QStringLiteral("new_name"), textArg(2));
+        cmd.insert(QStringLiteral("update_instances"), flagArg(3, true));
     } else if (name == QLatin1String("rename_view")) {
         cmd.insert(QStringLiteral("library"), textArg(0));
         cmd.insert(QStringLiteral("cell"), textArg(1));
