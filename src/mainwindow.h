@@ -248,6 +248,20 @@ private slots:
     bool                                lmRenameLibrary(const QString &oldName,
                                                         const QString &newName,
                                                         QString *errorOut);
+    bool                                lmRenameCell(const QString &library,
+                                                     const QString &cell,
+                                                     const QString &newName,
+                                                     QString *errorOut);
+    bool                                lmRenameView(const QString &library,
+                                                     const QString &cell,
+                                                     const QString &view,
+                                                     const QString &newName,
+                                                     QString *errorOut);
+    void                                unwatchPathsUnder(const QString &rootPath);
+    bool                                renameRoomCellIdentity(const QString &roomPath,
+                                                               const QString &oldName,
+                                                               const QString &newName,
+                                                               QString *errorOut);
     bool                                lmCreateLibrary(const QString &library,
                                                         const QString &path,
                                                         QString *errorOut);
@@ -261,6 +275,8 @@ private slots:
 
     void                                on_viewItemExpanded(QTreeWidgetItem *item);
     void                                renameSelectedLibrary();
+    void                                renameSelectedCell();
+    void                                renameSelectedView();
     void                                addExistingCell();
     void                                addExistingLibrary();
     void                                attachTechLibrary();

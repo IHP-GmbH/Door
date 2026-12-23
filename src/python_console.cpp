@@ -90,6 +90,12 @@ def delete_view(library, cell, view, delete_files=True):
 def rename_library(library, new_name):
     return _lm_call("rename_library", library=str(library), new_name=str(new_name))
 
+def rename_cell(library, cell, new_name):
+    return _lm_call("rename_cell", library=str(library), cell=str(cell), new_name=str(new_name))
+
+def rename_view(library, cell, view, new_name):
+    return _lm_call("rename_view", library=str(library), cell=str(cell), view=str(view), new_name=str(new_name))
+
 def create_library(library, path):
     abs_path = os.path.abspath(os.path.expanduser(str(path)))
     return _lm_call("create_library", library=str(library), path=abs_path)
@@ -129,6 +135,8 @@ g["delete_library"] = delete_library
 g["delete_cell"] = delete_cell
 g["delete_view"] = delete_view
 g["rename_library"] = rename_library
+g["rename_cell"] = rename_cell
+g["rename_view"] = rename_view
 g["create_library"] = create_library
 g["create_cell"] = create_cell
 g["create_view"] = create_view

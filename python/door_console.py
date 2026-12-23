@@ -130,6 +130,22 @@ def rename_library(library, new_name):
     return _lm_call("rename_library", library=str(library), new_name=str(new_name))
 
 
+def rename_cell(library, cell, new_name):
+    """Rename a cell folder, view files named after the cell, .projects, and category files."""
+    return _lm_call("rename_cell", library=str(library), cell=str(cell), new_name=str(new_name))
+
+
+def rename_view(library, cell, view, new_name):
+    """Rename a view file or emsetup folder and update its project registration."""
+    return _lm_call(
+        "rename_view",
+        library=str(library),
+        cell=str(cell),
+        view=str(view),
+        new_name=str(new_name),
+    )
+
+
 def create_library(library, path):
     """Create a library directory and register it in the open project."""
     abs_path = os.path.abspath(os.path.expanduser(str(path)))
@@ -184,6 +200,8 @@ g["delete_library"] = delete_library
 g["delete_cell"] = delete_cell
 g["delete_view"] = delete_view
 g["rename_library"] = rename_library
+g["rename_cell"] = rename_cell
+g["rename_view"] = rename_view
 g["create_library"] = create_library
 g["create_cell"] = create_cell
 g["create_view"] = create_view

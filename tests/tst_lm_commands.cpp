@@ -276,3 +276,129 @@ void LmCommandsTest::replayStopsOnFirstError()
     QVERIFY(!replayError.isEmpty());
     QVERIFY(!QFileInfo(QDir(temp.dir->path()).filePath(QStringLiteral("should_not_exist"))).exists());
 }
+
+void LmCommandsTest::renameCellAndViewUpdatesDiskAndProject()
+{
+    TempProject temp = createTempProjectCopy();
+    QVERIFY(temp.dir && !temp.projectFile.isEmpty());
+
+    std::unique_ptr<MainWindow> w(new MainWindow(temp.projectFile, QFileInfo(temp.projectFile).absolutePath()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    const QString libDir = QDir(temp.dir->path()).filePath(QStringLiteral("renamelib"));
+    QJsonObject createLib;
+    createLib.insert(QStringLiteral("cmd"), QStringLiteral("create_library"));
+    createLib.insert(QStringLiteral("library"), QStringLiteral("renamelib"));
+    createLib.insert(QStringLiteral("path"), libDir);
+    QString error;
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createLib, &error), qPrintable(error));
+
+    QJsonObject createCell;
+    createCell.insert(QStringLiteral("cmd"), QStringLiteral("create_cell"));
+    createCell.insert(QStringLiteral("library"), QStringLiteral("renamelib"));
+    createCell.insert(QStringLiteral("cell"), QStringLiteral("inv"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), createCell, &error), qPrintable(error));
+
+    const QString cellDir = QDir(libDir).filePath(QStringLiteral("inv"));
+    QVERIFY(QDir().mkpath(cellDir));
+    QFile layout(QDir(cellDir).filePath(QStringLiteral("inv.layout.room")));
+    QVERIFY(layout.open(QIODevice::WriteOnly));
+    layout.write("room");
+    layout.close();
+    QFile gds(QDir(cellDir).filePath(QStringLiteral("inv.gds")));
+    QVERIFY(gds.open(QIODevice::WriteOnly));
+    gds.write("gds");
+    gds.close();
+
+    const QString groupPath = QDir(libDir).filePath(QStringLiteral("gates.group"));
+    QFile group(groupPath);
+    QVERIFY(group.open(QIODevice::WriteOnly | QIODevice::Text));
+    group.write("inv\n");
+    group.close();
+
+    QJsonObject renameCell;
+    renameCell.insert(QStringLiteral("cmd"), QStringLiteral("rename_cell"));
+    renameCell.insert(QStringLiteral("library"), QStringLiteral("renamelib"));
+    renameCell.insert(QStringLiteral("cell"), QStringLiteral("inv"));
+    renameCell.insert(QStringLiteral("new_name"), QStringLiteral("inv2"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), renameCell, &error), qPrintable(error));
+
+    QVERIFY(!QFileInfo(QDir(libDir).filePath(QStringLiteral("inv"))).exists());
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2"))).isDir());
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv2.layout.room"))).isFile());
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv2.gds"))).isFile());
+    QVERIFY(!QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv.layout.room"))).exists());
+    QVERIFY(!QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv.gds"))).exists());
+
+    QFile groupRead(groupPath);
+    QVERIFY(groupRead.open(QIODevice::ReadOnly | QIODevice::Text));
+    QCOMPARE(QString::fromUtf8(groupRead.readAll()).trimmed(), QStringLiteral("inv2"));
+    groupRead.close();
+
+    QJsonObject selectRenamed;
+    selectRenamed.insert(QStringLiteral("cmd"), QStringLiteral("select"));
+    selectRenamed.insert(QStringLiteral("library"), QStringLiteral("renamelib"));
+    selectRenamed.insert(QStringLiteral("cell"), QStringLiteral("inv2"));
+    selectRenamed.insert(QStringLiteral("view"), QStringLiteral("layout"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), selectRenamed, &error), qPrintable(error));
+    const QString renamedView = MainWindowTestHooks::getViewPath(
+        w.get(), QStringLiteral("renamelib"), QStringLiteral("inv2"), QStringLiteral("layout"));
+    QVERIFY(renamedView.contains(QStringLiteral("inv2")));
+    QVERIFY(QFileInfo(renamedView).isFile());
+
+    QJsonObject renameView;
+    renameView.insert(QStringLiteral("cmd"), QStringLiteral("rename_view"));
+    renameView.insert(QStringLiteral("library"), QStringLiteral("renamelib"));
+    renameView.insert(QStringLiteral("cell"), QStringLiteral("inv2"));
+    renameView.insert(QStringLiteral("view"), QStringLiteral("layout"));
+    renameView.insert(QStringLiteral("new_name"), QStringLiteral("abstract"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), renameView, &error), qPrintable(error));
+    QVERIFY(QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv2.abstract.room"))).isFile());
+    QVERIFY(!QFileInfo(QDir(libDir).filePath(QStringLiteral("inv2/inv2.layout.room"))).exists());
+
+    QJsonObject select;
+    select.insert(QStringLiteral("cmd"), QStringLiteral("select"));
+    select.insert(QStringLiteral("library"), QStringLiteral("renamelib"));
+    select.insert(QStringLiteral("cell"), QStringLiteral("inv2"));
+    select.insert(QStringLiteral("view"), QStringLiteral("abstract"));
+    QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), select, &error), qPrintable(error));
+}
+
+void LmCommandsTest::lockedLibraryRejectsRename()
+{
+    QTemporaryDir temp;
+    QVERIFY(temp.isValid());
+    const QString pdkRoot = temp.path() + QStringLiteral("/pdk");
+    const QString cellDir = pdkRoot + QStringLiteral("/libs.ref/demo_lib/inv");
+    QVERIFY(QDir().mkpath(cellDir));
+    QVERIFY(QDir().mkpath(pdkRoot + QStringLiteral("/libs.tech")));
+    QFile gds(cellDir + QStringLiteral("/inv.gds"));
+    QVERIFY(gds.open(QIODevice::WriteOnly));
+    gds.write("gds");
+    gds.close();
+
+    const QString projectFile = temp.path() + QStringLiteral("/demo.projects");
+    QFile project(projectFile);
+    QVERIFY(project.open(QIODevice::WriteOnly | QIODevice::Text));
+    QTextStream out(&project);
+    out << "pdk(\"demo-pdk\", " << SessionLog::pyQuote(pdkRoot) << ");\n";
+    project.close();
+
+    std::unique_ptr<MainWindow> w(new MainWindow(projectFile, temp.path()));
+    w->show();
+    QVERIFY(QTest::qWaitForWindowExposed(w.get()));
+    QCoreApplication::processEvents();
+
+    QJsonObject renameCell;
+    renameCell.insert(QStringLiteral("cmd"), QStringLiteral("rename_cell"));
+    renameCell.insert(QStringLiteral("library"), QStringLiteral("demo_lib"));
+    renameCell.insert(QStringLiteral("cell"), QStringLiteral("inv"));
+    renameCell.insert(QStringLiteral("new_name"), QStringLiteral("inv2"));
+    QString error;
+    QVERIFY(!MainWindowTestHooks::executeLmCommand(w.get(), renameCell, &error));
+    QVERIFY(!error.isEmpty());
+    QVERIFY(QFileInfo(cellDir).isDir());
+    QVERIFY(!QFileInfo(pdkRoot + QStringLiteral("/libs.ref/demo_lib/inv2")).exists());
+}

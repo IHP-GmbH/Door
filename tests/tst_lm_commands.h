@@ -14,6 +14,8 @@ private slots:
     void lockedLibraryRejectsPaste();
     void replayRunsSelectCopyAndRename();
     void replayStopsOnFirstError();
+    void renameCellAndViewUpdatesDiskAndProject();
+    void lockedLibraryRejectsRename();
 };
 
 #endif // TST_LM_COMMANDS_H

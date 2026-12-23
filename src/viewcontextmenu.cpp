@@ -326,6 +326,14 @@ void MainWindow::showViewMenu(const QPoint &pos)
             menu->addAction(copyView);
             addAction(copyView);
 
+            QAction *renameView = new QAction(tr("&Rename"), this);
+            renameView->setShortcut(QKeySequence(Qt::Key_F2));
+            renameView->setStatusTip(tr("Rename selected view."));
+            renameView->setShortcutContext(Qt::WidgetShortcut);
+            connect(renameView, &QAction::triggered, this, &MainWindow::renameSelectedView);
+            menu->addAction(renameView);
+            addAction(renameView);
+
             QAction *delView = new QAction(tr("&Delete"), this);
             delView->setIcon(QIcon(":/icons/delete.svg"));
             delView->setShortcut(QKeySequence::Delete);

@@ -17,6 +17,7 @@
 #include <QDir>
 #include <QDirIterator>
 #include <QInputDialog>
+#include <QLineEdit>
 #include <QTemporaryFile>
 #include <QGuiApplication>
 #include <QFileSystemWatcher>
@@ -6078,7 +6079,8 @@ void MainWindow::refreshPythonCompleter()
         QStringLiteral("copy_library"), QStringLiteral("copy_cell"), QStringLiteral("copy_view"),
         QStringLiteral("paste_library"), QStringLiteral("paste_cell"), QStringLiteral("paste_view"),
         QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
-        QStringLiteral("rename_library"), QStringLiteral("create_library"), QStringLiteral("create_cell"),
+        QStringLiteral("rename_library"), QStringLiteral("rename_cell"), QStringLiteral("rename_view"),
+        QStringLiteral("create_library"), QStringLiteral("create_cell"),
         QStringLiteral("create_view"), QStringLiteral("replay"), QStringLiteral("import"), QStringLiteral("from"),
         QStringLiteral("print"), QStringLiteral("True"), QStringLiteral("False"),
         QStringLiteral("None"), QStringLiteral("with"), QStringLiteral("as"),
@@ -6229,7 +6231,8 @@ QStringList MainWindow::pythonCompletionSource(bool afterDot, const QString &rec
             QStringLiteral("copy_library"), QStringLiteral("copy_cell"), QStringLiteral("copy_view"),
             QStringLiteral("paste_library"), QStringLiteral("paste_cell"), QStringLiteral("paste_view"),
             QStringLiteral("delete_library"), QStringLiteral("delete_cell"), QStringLiteral("delete_view"),
-            QStringLiteral("rename_library"), QStringLiteral("create_library"), QStringLiteral("create_cell"),
+            QStringLiteral("rename_library"), QStringLiteral("rename_cell"), QStringLiteral("rename_view"),
+            QStringLiteral("create_library"), QStringLiteral("create_cell"),
             QStringLiteral("create_view"), QStringLiteral("replay"), QStringLiteral("print"),
             QStringLiteral("True"), QStringLiteral("False"), QStringLiteral("None"),
             QStringLiteral("import"), QStringLiteral("from"), QStringLiteral("with"),
@@ -7980,6 +7983,59 @@ void MainWindow::renameSelectedLibrary()
     }
 
     m_itemText = newLibName;
+}
+
+void MainWindow::renameSelectedCell()
+{
+    const QString library = getCurrentLibraryName();
+    const QString cell = getCurrentGroupName();
+    if (library.isEmpty() || cell.isEmpty()) {
+        return;
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        return;
+    }
+
+    bool ok = false;
+    const QString newName = QInputDialog::getText(this,
+                                                  tr("Rename Cell"),
+                                                  tr("Enter new cell name:"),
+                                                  QLineEdit::Normal,
+                                                  cell,
+                                                  &ok).trimmed();
+    if (!ok || newName.isEmpty() || newName == cell) {
+        return;
+    }
+
+    QString err;
+    lmRenameCell(library, cell, newName, &err);
+}
+
+void MainWindow::renameSelectedView()
+{
+    const QString library = getCurrentLibraryName();
+    const QString cell = getCurrentGroupName();
+    const QString view = getCurrentViewName();
+    if (library.isEmpty() || cell.isEmpty() || view.isEmpty()) {
+        return;
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        return;
+    }
+
+    bool ok = false;
+    const QString newName = QInputDialog::getText(this,
+                                                  tr("Rename View"),
+                                                  tr("Enter new view name:"),
+                                                  QLineEdit::Normal,
+                                                  view,
+                                                  &ok).trimmed();
+    if (!ok || newName.isEmpty() || newName == view) {
+        return;
+    }
+
+    QString err;
+    lmRenameView(library, cell, view, newName, &err);
 }
 
 namespace {

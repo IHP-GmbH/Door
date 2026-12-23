@@ -10,15 +10,25 @@
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileSystemWatcher>
 #include <QJsonObject>
 #include <QJsonValue>
 #include <QListWidget>
 #include <QListWidgetItem>
 #include <QRegularExpression>
 #include <QSet>
+#include <QTextStream>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QVector>
+
+#include <exception>
+
+#ifndef LIBMAN_NO_ROOM
+#include "database.h"
+#include "lib.h"
+#endif
 
 bool MainWindow::lmFail(QString *errorOut, const QString &message)
 {
@@ -34,6 +44,85 @@ namespace {
 QString jsonText(const QJsonObject &cmd, const char *key)
 {
     return cmd.value(QLatin1String(key)).toString().trimmed();
+}
+
+bool validLmName(const QString &name)
+{
+    return !name.isEmpty()
+        && name != QLatin1String(".")
+        && name != QLatin1String("..")
+        && !name.contains(QLatin1Char('/'))
+        && !name.contains(QLatin1Char('\\'));
+}
+
+QString rewriteStoredCellPath(const QString &storedPath,
+                              const QString &libRoot,
+                              const QString &oldCell,
+                              const QString &newCell)
+{
+    if (storedPath.isEmpty() || libRoot.isEmpty() || oldCell.isEmpty() || newCell.isEmpty()) {
+        return storedPath;
+    }
+
+    const QString pathFwd = QDir::cleanPath(QDir::fromNativeSeparators(storedPath));
+    const QString rootFwd = QDir::cleanPath(QDir::fromNativeSeparators(libRoot));
+    const QString oldDir = rootFwd + QLatin1Char('/') + oldCell;
+    if (pathFwd.compare(oldDir, Qt::CaseInsensitive) == 0) {
+        return QDir::toNativeSeparators(rootFwd + QLatin1Char('/') + newCell);
+    }
+    if (pathFwd.startsWith(oldDir + QLatin1Char('/'), Qt::CaseInsensitive)) {
+        return QDir::toNativeSeparators(rootFwd + QLatin1Char('/') + newCell
+                                        + pathFwd.mid(oldDir.size()));
+    }
+
+    const QFileInfo fi(pathFwd);
+    const QString parent = QDir::cleanPath(fi.absolutePath());
+    const QString fileName = fi.fileName();
+    const bool inCellDir = parent.compare(oldDir, Qt::CaseInsensitive) == 0;
+    const bool atLibRoot = parent.compare(rootFwd, Qt::CaseInsensitive) == 0;
+    if ((inCellDir || atLibRoot)
+        && fileName.startsWith(oldCell + QLatin1Char('.'), Qt::CaseInsensitive)) {
+        const QString renamed = newCell + fileName.mid(oldCell.size());
+        const QString destParent = inCellDir ? (rootFwd + QLatin1Char('/') + newCell) : rootFwd;
+        return QDir::toNativeSeparators(destParent + QLatin1Char('/') + renamed);
+    }
+    return storedPath;
+}
+
+bool renamePrefixedEntries(const QString &dirPath,
+                           const QString &oldCell,
+                           const QString &newCell,
+                           QString *errorOut)
+{
+    QDir dir(dirPath);
+    if (!dir.exists()) {
+        return true;
+    }
+    const QFileInfoList entries = dir.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot);
+    for (const QFileInfo &entry : entries) {
+        const QString name = entry.fileName();
+        if (!name.startsWith(oldCell + QLatin1Char('.'), Qt::CaseInsensitive)) {
+            continue;
+        }
+        const QString destName = newCell + name.mid(oldCell.size());
+        const QString destPath = dir.filePath(destName);
+        if (QFileInfo::exists(destPath)) {
+            if (errorOut) {
+                *errorOut = QObject::tr("Target already exists:\n%1").arg(destPath);
+            }
+            return false;
+        }
+        const bool renamed = entry.isDir() ? QDir().rename(entry.absoluteFilePath(), destPath)
+                                           : QFile::rename(entry.absoluteFilePath(), destPath);
+        if (!renamed) {
+            if (errorOut) {
+                *errorOut = QObject::tr("Failed to rename:\n%1\nto\n%2")
+                                .arg(entry.absoluteFilePath(), destPath);
+            }
+            return false;
+        }
+    }
+    return true;
 }
 
 bool jsonFlag(const QJsonObject &cmd, const char *key, bool fallback)
@@ -91,6 +180,10 @@ bool MainWindow::executeLmCommand(const QJsonObject &cmd, QString *errorOut)
         ok = lmDeleteView(library, cell, view, jsonFlag(cmd, "delete_files", true), errorOut);
     } else if (op == QLatin1String("rename_library")) {
         ok = lmRenameLibrary(library, newName, errorOut);
+    } else if (op == QLatin1String("rename_cell")) {
+        ok = lmRenameCell(library, cell, newName, errorOut);
+    } else if (op == QLatin1String("rename_view")) {
+        ok = lmRenameView(library, cell, view, newName, errorOut);
     } else if (op == QLatin1String("create_library")) {
         ok = lmCreateLibrary(library, path, errorOut);
     } else if (op == QLatin1String("create_cell")) {
@@ -617,6 +710,313 @@ bool MainWindow::lmRenameLibrary(const QString &oldName, const QString &newName,
     return true;
 }
 
+void MainWindow::unwatchPathsUnder(const QString &rootPath)
+{
+    if (!m_coreLockWatcher || rootPath.isEmpty()) {
+        return;
+    }
+    const QString prefix = QDir::fromNativeSeparators(QFileInfo(rootPath).absoluteFilePath());
+    const QStringList watched = m_coreLockWatcher->directories() + m_coreLockWatcher->files();
+    for (const QString &watchedPath : watched) {
+        const QString normalized = QDir::fromNativeSeparators(QFileInfo(watchedPath).absoluteFilePath());
+        if (normalized.compare(prefix, Qt::CaseInsensitive) == 0
+            || normalized.startsWith(prefix + QLatin1Char('/'), Qt::CaseInsensitive)) {
+            m_coreLockWatcher->removePath(watchedPath);
+        }
+    }
+}
+
+bool MainWindow::renameRoomCellIdentity(const QString &roomPath,
+                                        const QString &oldName,
+                                        const QString &newName,
+                                        QString *errorOut)
+{
+#ifdef LIBMAN_NO_ROOM
+    Q_UNUSED(roomPath);
+    Q_UNUSED(oldName);
+    Q_UNUSED(newName);
+    Q_UNUSED(errorOut);
+    return true;
+#else
+    if (!QFileInfo::exists(roomPath)) {
+        return true;
+    }
+    try {
+        room::Database db = room::Database::loadFromFile(roomPath.toStdString());
+        room::Cell *cell = db.lib().findCell(oldName.toStdString());
+        if (!cell) {
+            return true;
+        }
+        if (db.lib().findCell(newName.toStdString())) {
+            return lmFail(errorOut, tr("ROOM file already contains cell '%1':\n%2").arg(newName, roomPath));
+        }
+        db.lib().renameCell(*cell, newName.toStdString());
+        db.saveToFile(roomPath.toStdString(), db.fileView());
+        return true;
+    } catch (const std::exception &ex) {
+        return lmFail(errorOut, tr("Failed to update ROOM cell name in %1: %2")
+                                    .arg(roomPath, QString::fromUtf8(ex.what())));
+    }
+#endif
+}
+
+bool MainWindow::lmRenameCell(const QString &library,
+                              const QString &cell,
+                              const QString &newName,
+                              QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty() || newName.isEmpty()) {
+        return lmFail(errorOut, tr("rename_cell() needs a library, the current cell, and the new name."));
+    }
+    if (!validLmName(cell) || !validLmName(newName)) {
+        return lmFail(errorOut, tr("Cell name must not contain path separators."));
+    }
+    if (cell == newName) {
+        return lmFail(errorOut, tr("Cell '%1' already has that name.").arg(cell));
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+
+    const QString libPath = getLibraryPath(library);
+    if (libPath.isEmpty() || !QFileInfo(libPath).isDir()) {
+        return lmFail(errorOut, tr("Library path does not exist for '%1'.").arg(library));
+    }
+
+    const QString oldDir = QDir::toNativeSeparators(QDir(libPath).filePath(cell));
+    const QString newDir = QDir::toNativeSeparators(QDir(libPath).filePath(newName));
+    const bool hadDir = QFileInfo(oldDir).isDir();
+    const QStringList knownCells = getCurrentGroups(library);
+    if (!hadDir && !knownCells.contains(cell) && !discoverCellNamesFromDisk(library).contains(cell)) {
+        return lmFail(errorOut, tr("Cell '%1' is not in library '%2'.").arg(cell, library));
+    }
+    if (knownCells.contains(newName) || QFileInfo(newDir).exists()) {
+        return lmFail(errorOut, tr("Cell '%1' already exists in library '%2'.").arg(newName, library));
+    }
+
+    unwatchPathsUnder(oldDir);
+    unwatchPathsUnder(libPath);
+
+    if (hadDir) {
+        if (!QDir().rename(oldDir, newDir)) {
+            syncCoreLockWatches();
+            return lmFail(errorOut, tr("Failed to rename folder:\n%1\nto\n%2").arg(oldDir, newDir));
+        }
+    }
+
+    QString renameError;
+    const QString scanDir = hadDir ? newDir : libPath;
+    if (!renamePrefixedEntries(scanDir, cell, newName, &renameError)
+        || (hadDir && !renamePrefixedEntries(libPath, cell, newName, &renameError))) {
+        syncCoreLockWatches();
+        return lmFail(errorOut, renameError);
+    }
+
+    const QDir roomDir(scanDir);
+    const QFileInfoList roomFiles = roomDir.entryInfoList(QStringList() << QStringLiteral("*.room"), QDir::Files);
+    for (const QFileInfo &roomFile : roomFiles) {
+        QString groupName;
+        QString viewName;
+        if (!resolveCellViewFromPath(roomFile.absoluteFilePath(), &groupName, &viewName) || groupName != newName) {
+            continue;
+        }
+        if (!renameRoomCellIdentity(roomFile.absoluteFilePath(), cell, newName, errorOut)) {
+            syncCoreLockWatches();
+            return false;
+        }
+    }
+
+    const QString oldPrefix = getLibraryKeyPrefix() + library + QLatin1Char('/') + cell + QLatin1Char('/');
+    const QString newPrefix = getLibraryKeyPrefix() + library + QLatin1Char('/') + newName + QLatin1Char('/');
+    struct Migration {
+        QString key;
+        QString value;
+    };
+    QVector<Migration> migrations;
+    QStringList keysToRemove;
+    const QMap<QString, PropertyItem *> propItems = m_properties->getMap();
+    for (auto it = propItems.constBegin(); it != propItems.constEnd(); ++it) {
+        const QString key = it.key();
+        QString value = m_properties->get<QString>(key);
+        const QString rewritten = rewriteStoredCellPath(value, libPath, cell, newName);
+        if (key.startsWith(oldPrefix)) {
+            keysToRemove << key;
+            migrations.push_back({newPrefix + key.mid(oldPrefix.size()), rewritten});
+        } else if (rewritten != value) {
+            m_properties->set(key, rewritten);
+        }
+    }
+    for (const QString &key : keysToRemove) {
+        m_properties->remove(key);
+    }
+    for (const Migration &migration : migrations) {
+        m_properties->set(migration.key, migration.value);
+    }
+
+    const QFileInfoList groups = QDir(libPath).entryInfoList(QStringList() << QStringLiteral("*.group"), QDir::Files);
+    for (const QFileInfo &groupFile : groups) {
+        QFile file(groupFile.absoluteFilePath());
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+            continue;
+        }
+        const QString original = QString::fromUtf8(file.readAll());
+        file.close();
+        QString updated = original;
+        const QStringList lines = original.split(QLatin1Char('\n'));
+        QStringList outLines;
+        bool changed = false;
+        for (QString line : lines) {
+            const bool cr = line.endsWith(QLatin1Char('\r'));
+            if (cr) {
+                line.chop(1);
+            }
+            QStringList tokens = line.split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+            bool lineChanged = false;
+            for (QString &token : tokens) {
+                if (token == cell) {
+                    token = newName;
+                    lineChanged = true;
+                }
+            }
+            if (lineChanged) {
+                changed = true;
+                line = tokens.join(QLatin1Char(' '));
+            }
+            if (cr) {
+                line.append(QLatin1Char('\r'));
+            }
+            outLines << line;
+        }
+        if (!changed) {
+            continue;
+        }
+        updated = outLines.join(QLatin1Char('\n'));
+        if (!file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate)) {
+            syncCoreLockWatches();
+            return lmFail(errorOut, tr("Failed to update category file:\n%1").arg(groupFile.absoluteFilePath()));
+        }
+        QTextStream out(&file);
+        out << updated;
+        file.close();
+    }
+
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFileQuiet(m_currentProjFile);
+    } else {
+        setStateChanged();
+    }
+
+    if (getCurrentLibraryName() == library) {
+        loadGroups(library);
+        lmSelect(library, newName, QString(), errorOut);
+    }
+    syncCoreLockWatches();
+
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("rename_cell(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(library), SessionLog::pyQuote(cell), SessionLog::pyQuote(newName)));
+    }
+    info(tr("Cell '%1' renamed to '%2'.").arg(cell, newName), false);
+    return true;
+}
+
+bool MainWindow::lmRenameView(const QString &library,
+                              const QString &cell,
+                              const QString &view,
+                              const QString &newName,
+                              QString *errorOut)
+{
+    if (library.isEmpty() || cell.isEmpty() || view.isEmpty() || newName.isEmpty()) {
+        return lmFail(errorOut, tr("rename_view() needs a library, cell, the current view, and the new name."));
+    }
+    if (!validLmName(view) || !validLmName(newName)) {
+        return lmFail(errorOut, tr("View name must not contain path separators."));
+    }
+    if (view.compare(newName, Qt::CaseInsensitive) == 0) {
+        return lmFail(errorOut, tr("View '%1' already has that name.").arg(view));
+    }
+    if (refuseIfPdkLibraryLocked(library)) {
+        if (errorOut) {
+            *errorOut = tr("PDK library '%1' is locked.").arg(library);
+        }
+        return false;
+    }
+    if (getCurrentViews(library, cell).contains(newName)) {
+        return lmFail(errorOut, tr("View '%1' already exists.").arg(newName));
+    }
+
+    const QString oldPath = getViewPath(library, cell, view);
+    if (oldPath.isEmpty() || !QFileInfo(oldPath).exists()) {
+        return lmFail(errorOut, tr("View '%1' was not found in %2/%3.").arg(view, library, cell));
+    }
+
+    const QString cellDir = QFileInfo(oldPath).absolutePath();
+    QString newPath;
+    if (isEmSetupViewName(newName)) {
+        newPath = emSetupDirPath(cellDir, cell);
+    } else if (isRoomViewName(newName) || oldPath.endsWith(QStringLiteral(".room"), Qt::CaseInsensitive)) {
+        if (!isRoomViewName(newName)) {
+            return lmFail(errorOut, tr("ROOM view '%1' can only be renamed to a ROOM view name.").arg(view));
+        }
+        newPath = roomViewFilePath(cellDir, cell, newName);
+    } else if (QFileInfo(oldPath).isDir()) {
+        newPath = QDir(cellDir).filePath(cell + QLatin1Char('.') + newName);
+    } else {
+        newPath = QDir(cellDir).filePath(cell + QLatin1Char('.') + newName);
+    }
+    newPath = QDir::toNativeSeparators(QFileInfo(newPath).absoluteFilePath());
+    if (QFileInfo::exists(newPath)) {
+        return lmFail(errorOut, tr("Target already exists:\n%1").arg(newPath));
+    }
+
+    unwatchPathsUnder(oldPath);
+    const bool renamed = QFileInfo(oldPath).isDir() ? QDir().rename(oldPath, newPath)
+                                                    : QFile::rename(oldPath, newPath);
+    if (!renamed) {
+        syncCoreLockWatches();
+        return lmFail(errorOut, tr("Failed to rename:\n%1\nto\n%2").arg(oldPath, newPath));
+    }
+
+    const QString oldKey = getLibraryKeyPrefix() + library + QLatin1Char('/') + cell + QLatin1Char('/') + view;
+    const QString newKey = getLibraryKeyPrefix() + library + QLatin1Char('/') + cell + QLatin1Char('/') + newName;
+    if (m_properties->exists(oldKey)) {
+        m_properties->remove(oldKey);
+    }
+    m_properties->set(newKey, newPath);
+
+    const QMap<QString, PropertyItem *> propItems = m_properties->getMap();
+    for (auto it = propItems.constBegin(); it != propItems.constEnd(); ++it) {
+        const QString value = m_properties->get<QString>(it.key());
+        if (QDir::fromNativeSeparators(value).compare(QDir::fromNativeSeparators(oldPath), Qt::CaseInsensitive) == 0) {
+            m_properties->set(it.key(), newPath);
+        }
+    }
+
+    if (!m_currentProjFile.isEmpty()) {
+        saveProjectFileQuiet(m_currentProjFile);
+    } else {
+        setStateChanged();
+    }
+    if (getCurrentLibraryName() == library && getCurrentGroupName() == cell) {
+        loadViews(library, cell);
+        lmSelect(library, cell, newName, errorOut);
+    }
+    syncCoreLockWatches();
+
+    if (!m_lmCommandFromConsole) {
+        logLmCommand(QStringLiteral("rename_view(%1, %2, %3, %4)")
+                         .arg(SessionLog::pyQuote(library),
+                              SessionLog::pyQuote(cell),
+                              SessionLog::pyQuote(view),
+                              SessionLog::pyQuote(newName)));
+    }
+    info(tr("View '%1' renamed to '%2'.").arg(view, newName), false);
+    return true;
+}
+
 bool MainWindow::lmCreateLibrary(const QString &library, const QString &path, QString *errorOut)
 {
     if (library.isEmpty() || path.isEmpty()) {
@@ -896,7 +1296,8 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
         QStringLiteral("select"), QStringLiteral("copy_library"), QStringLiteral("copy_cell"),
         QStringLiteral("copy_view"), QStringLiteral("paste_library"), QStringLiteral("paste_cell"),
         QStringLiteral("paste_view"), QStringLiteral("delete_library"), QStringLiteral("delete_cell"),
-        QStringLiteral("delete_view"), QStringLiteral("rename_library"), QStringLiteral("create_library"),
+        QStringLiteral("delete_view"), QStringLiteral("rename_library"), QStringLiteral("rename_cell"),
+        QStringLiteral("rename_view"), QStringLiteral("create_library"),
         QStringLiteral("create_cell"), QStringLiteral("create_view")
     };
     if (!known.contains(name)) {
@@ -958,6 +1359,15 @@ bool parseLmReplayCommand(const QString &command, QJsonObject *cmdOut, QString *
     } else if (name == QLatin1String("paste_library") || name == QLatin1String("rename_library")) {
         cmd.insert(QStringLiteral("library"), textArg(0));
         cmd.insert(QStringLiteral("new_name"), textArg(1));
+    } else if (name == QLatin1String("rename_cell")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell"), textArg(1));
+        cmd.insert(QStringLiteral("new_name"), textArg(2));
+    } else if (name == QLatin1String("rename_view")) {
+        cmd.insert(QStringLiteral("library"), textArg(0));
+        cmd.insert(QStringLiteral("cell"), textArg(1));
+        cmd.insert(QStringLiteral("view"), textArg(2));
+        cmd.insert(QStringLiteral("new_name"), textArg(3));
     } else if (name == QLatin1String("paste_cell")) {
         cmd.insert(QStringLiteral("cell"), textArg(0));
         cmd.insert(QStringLiteral("dest_library"), textArg(1));

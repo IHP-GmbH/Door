@@ -10,6 +10,8 @@
 #include <QTextStream>
 #include <QFileDialog>
 #include <QGuiApplication>
+#include <QInputDialog>
+#include <QLineEdit>
 #include <QListWidgetItem>
 #include <QSet>
 
@@ -91,6 +93,14 @@ void MainWindow::showGroupMenu(const QPoint &pos)
         connect(copyGroup, &QAction::triggered, this, &MainWindow::copySelectedGroup);
         menu->addAction(copyGroup);
         addAction(copyGroup);
+
+        QAction *renameGroup = new QAction(tr("&Rename"), this);
+        renameGroup->setShortcut(QKeySequence(Qt::Key_F2));
+        renameGroup->setStatusTip(tr("Rename selected cell."));
+        renameGroup->setShortcutContext(Qt::WidgetShortcut);
+        connect(renameGroup, &QAction::triggered, this, &MainWindow::renameSelectedCell);
+        menu->addAction(renameGroup);
+        addAction(renameGroup);
 
         QAction *delGroup = new QAction(tr("&Delete"), this);
         delGroup->setIcon(QIcon(":/icons/delete.svg"));
