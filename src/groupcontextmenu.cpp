@@ -17,6 +17,7 @@
 #include "ui_mainwindow.h"
 
 #include "property.h"
+#include "sessionlog.h"
 #include "room_import_service.h"
 #include "gds/gdsreader.h"
 #include "oas/oasReader.h"
@@ -257,6 +258,9 @@ void MainWindow::removeSelectedGroup()
         if(groupName.isEmpty()) {
             continue;
         }
+
+        logLmCommand(QStringLiteral("delete_cell(%1, %2)")
+                         .arg(SessionLog::pyQuote(libName), SessionLog::pyQuote(groupName)));
 
         if(deleteGroup) {
             const QString cellDir = QDir::toNativeSeparators(libPath + "/" + groupName);
@@ -571,6 +575,8 @@ void MainWindow::copySelectedGroup()
 
     m_copyData.clear();
     addGroupToBeCopied(guiGroupName, cellDir);
+    logLmCommand(QStringLiteral("copy_cell(%1, %2)")
+                     .arg(SessionLog::pyQuote(libName), SessionLog::pyQuote(guiGroupName)));
 }
 
 /*!*********************************************************************************************************************

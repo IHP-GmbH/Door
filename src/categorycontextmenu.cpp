@@ -14,6 +14,7 @@
 #include <QListWidgetItem>
 
 #include "mainwindow.h"
+#include "sessionlog.h"
 #include "ui_mainwindow.h"
 
 /*!*********************************************************************************************************************
@@ -86,6 +87,8 @@ void MainWindow::addNewCategory()
     }
 
     QString catName = QFileInfo(catPath).completeBaseName();
+    logLmCommand(QStringLiteral("create_category(%1)")
+                     .arg(SessionLog::pyQuote(catName)));
 
     QTreeWidgetItem *catId = new QTreeWidgetItem;
     catId->setText(0, catName);
@@ -131,6 +134,8 @@ void MainWindow::removeSelectedCategory()
                 if(deleteCats) {
                     QString catPath = QDir::toNativeSeparators(libPath + "/" + refText + ".group");
                     if(QFileInfo(catPath).exists()) {
+                        logLmCommand(QStringLiteral("delete_category(%1)")
+                                         .arg(SessionLog::pyQuote(refText)));
                         info(QString("Removing category '%1'").arg(catPath), false);
                         QFile::remove(catPath);
                     }

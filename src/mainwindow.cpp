@@ -378,6 +378,7 @@ QString buildEmLookalikeQucsSch(const QString &library,
 #include "stackupdatesdialog.h"
 #include "newview.h"
 #include "property.h"
+#include "sessionlog.h"
 #include "view_tools.h"
 #include "toolmanager.h"
 #include "assistant/agentskillsdialog.h"
@@ -428,6 +429,8 @@ MainWindow::MainWindow(const QString &projFile, const QString &runDir, QWidget *
     m_coreLockWatcher(new QFileSystemWatcher(this))
 {
     m_ui->setupUi(this);
+
+    SessionLog::instance().openForDirectory(m_runDirectory);
 
     m_ui->actionProjects->setVisible(false);
     m_ui->textMessages->setReadOnly(true);
@@ -1632,6 +1635,7 @@ void MainWindow::info(const QString &msg, bool clear)
     const QTextCharFormat fmt = logPlainCharFormat();
     cursor.insertText(QStringLiteral("[INFO] ") + msg + QLatin1Char('\n'), fmt);
     m_ui->textMessages->setTextCursor(cursor);
+    SessionLog::instance().writeOutput(QStringLiteral("[INFO] ") + msg);
 }
 
 /*!*******************************************************************************************************************
@@ -1647,6 +1651,7 @@ void MainWindow::error(const QString &msg, bool clear)
     cursor.insertText(QStringLiteral("[ERROR] ") + msg + QLatin1Char('\n'), fmt);
     cursor.setCharFormat(logPlainCharFormat());
     m_ui->textMessages->setTextCursor(cursor);
+    SessionLog::instance().writeError(QStringLiteral("[ERROR] ") + msg);
 }
 
 /*!*******************************************************************************************************************
@@ -1671,6 +1676,7 @@ void MainWindow::appendLogFileLink(const QString &filePath, const QString &label
     cursor.insertText(QStringLiteral("\n"), plainFmt);
     cursor.setCharFormat(plainFmt);
     m_ui->textMessages->setTextCursor(cursor);
+    SessionLog::instance().writeOutput(QStringLiteral("[INFO] ") + absPath);
 }
 
 /*!*******************************************************************************************************************
@@ -6398,6 +6404,11 @@ void MainWindow::appendPythonLog(const QString &text, bool isError)
     if (text.isEmpty()) {
         return;
     }
+    if (isError) {
+        SessionLog::instance().writeError(text);
+    } else {
+        SessionLog::instance().writeOutput(text);
+    }
     QTextCursor cursor = logCursorAtEnd(m_ui->textMessages, false);
     QTextCharFormat fmt = logPlainCharFormat();
     if (isError) {
@@ -6417,10 +6428,16 @@ void MainWindow::appendPythonLog(const QString &text, bool isError)
  **********************************************************************************************************************/
 void MainWindow::echoPythonCode(const QString &code)
 {
+    SessionLog::instance().writeCommand(code);
     const QStringList lines = code.split(QLatin1Char('\n'));
     for (int i = 0; i < lines.size(); ++i) {
         appendPythonLog((i == 0 ? QStringLiteral(">>> ") : QStringLiteral("... ")) + lines.at(i));
     }
+}
+
+void MainWindow::logLmCommand(const QString &command)
+{
+    SessionLog::instance().writeCommand(command);
 }
 
 void MainWindow::pushPythonHistory(const QString &code)
@@ -7135,6 +7152,9 @@ void MainWindow::on_treeLibs_itemChanged(QTreeWidgetItem *item, int column)
         item->setText(column, oldName);
         return;
     }
+
+    logLmCommand(QStringLiteral("rename_library(%1, %2)")
+                     .arg(SessionLog::pyQuote(oldName), SessionLog::pyQuote(newName)));
 
     m_itemText = newName;
     loadLibraries();
@@ -7909,6 +7929,9 @@ void MainWindow::renameSelectedLibrary()
         error(err.isEmpty() ? tr("Failed to rename library.") : err, false);
         return;
     }
+
+    logLmCommand(QStringLiteral("rename_library(%1, %2)")
+                     .arg(SessionLog::pyQuote(oldLibName), SessionLog::pyQuote(newLibName)));
 
     m_itemText = newLibName;
     loadLibraries();

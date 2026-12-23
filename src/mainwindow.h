@@ -209,6 +209,8 @@ private slots:
 
     void                                clearMessages();
     void                                onLogAnchorClicked(const QUrl &url);
+    /*! Append a replayable Library Manager command to door.log. */
+    void                                logLmCommand(const QString &command);
 
     void                                on_viewItemExpanded(QTreeWidgetItem *item);
     void                                renameSelectedLibrary();

@@ -28,6 +28,7 @@
 #include "ui_mainwindow.h"
 
 #include "property.h"
+#include "sessionlog.h"
 #include "libfileparser.h"
 #include "libdefine_utils.h"
 #include "room/room_path_utils.h"
@@ -467,6 +468,7 @@ void MainWindow::loadProjectFile(const QString &fileName)
     setRecentProject(fileName);
 
     m_currentProjFile = fileName;
+    SessionLog::instance().openForProjectFile(m_currentProjFile, m_runDirectory);
 
     QString fileTitle = QFileInfo(m_currentProjFile).completeBaseName();
     QString fileSuffix = QFileInfo(m_currentProjFile).completeSuffix();

@@ -173,6 +173,7 @@ set(SOURCES
     gds/gdsReadAsync.cpp
     src/libfileparser.cpp
     src/libdefine_utils.cpp
+    src/sessionlog.cpp
     src/door_pdk.cpp
     src/door_pdk_lock.cpp
     src/door_pdk_descriptor_dialog.cpp
@@ -268,6 +269,7 @@ set(HEADERS
     lstream/lstreamcellwriter.h
     src/mainwindow.h
     src/python_console.h
+    src/sessionlog.h
     src/room_python_path.h
     src/roomapidocindex.h
     src/roomapihelppanel.h

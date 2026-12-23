@@ -49,6 +49,7 @@ SOURCES += \
     src/assistant/agentskillsdialog.cpp \
     src/assistant/roommcpclient.cpp \
     src/python_console.cpp \
+    src/sessionlog.cpp \
     src/roomapidocindex.cpp \
     src/roomapihelppanel.cpp \
     src/pythonsyntaxhighlighter.cpp \
@@ -123,6 +124,7 @@ HEADERS += \
     src/assistant/roommcpclient.h \
     src/room_python_path.h \
     src/python_console.h \
+    src/sessionlog.h \
     src/roomapidocindex.h \
     src/roomapihelppanel.h \
     src/pythonsyntaxhighlighter.h \

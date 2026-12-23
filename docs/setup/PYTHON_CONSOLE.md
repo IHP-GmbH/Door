@@ -7,6 +7,7 @@ DOOR embeds a Virtuoso-style **Command Line** under **Messages** for interactive
 | Element | Role |
 |---------|------|
 | **Messages** | Log + echoed `>>>` commands and Python output (plain text; errors in red) |
+| **door.log** | Session journal next to the open `.projects` file (or the launch directory). Commands use `\i`, output `\o`, errors `\e`. The file is appended, not truncated |
 | **Command Line** | Multiline Python editor with syntax highlighting and autocomplete |
 | **Window → Messages / Command Line / Assistant / API Help** | Show or hide each panel (saved in `QSettings`) |
 | **API Help** | Full-height ROOM Python HTML docs (same layout as Project Editor) with search |

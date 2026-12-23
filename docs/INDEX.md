@@ -26,6 +26,7 @@ DOOR integrates **[ROOM](https://github.com/IHP-GmbH/Room)** for cell views and 
 | **Lock / unlock a PDK** | [PDK lock](setup/PDK_LOCK.md) (3 min) |
 | **Import GDS/Xschem/Qucs/OAS** | [Import](setup/IMPORT.md) (5 min) |
 | **Python Command Line (ROOM)** | [Python console](setup/PYTHON_CONSOLE.md) (3 min) |
+| **Session log** | `door.log` next to the project — see [Python console](setup/PYTHON_CONSOLE.md) |
 | **Schematic (Windows)** | [Xschem + WSL](setup/XSCHEM_INTEGRATION.md) · [Qucs-S](setup/QUCS_INTEGRATION.md) |
 
 ---

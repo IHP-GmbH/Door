@@ -90,6 +90,7 @@ SOURCES += \
     $$PWD/../src/about.cpp \
     $$PWD/../src/stackupdatesdialog.cpp \
     $$PWD/../src/python_console.cpp \
+    $$PWD/../src/sessionlog.cpp \
     $$PWD/../src/roomapidocindex.cpp \
     $$PWD/../src/roomapihelppanel.cpp \
     $$PWD/../src/pythonsyntaxhighlighter.cpp \
@@ -138,6 +139,7 @@ SOURCES += \
     tst_snapshot_helpers_extra.cpp \
     tst_assistant_smoke.cpp \
     tst_python_console.cpp \
+    tst_session_log.cpp \
     tst_roomapi_help.cpp \
     tst_project_editor_dialogs.cpp \
     tst_core_import_export.cpp \
@@ -192,6 +194,7 @@ HEADERS += \
     $$PWD/../src/about.h \
     $$PWD/../src/stackupdatesdialog.h \
     $$PWD/../src/python_console.h \
+    $$PWD/../src/sessionlog.h \
     $$PWD/../src/roomapidocindex.h \
     $$PWD/../src/roomapihelppanel.h \
     $$PWD/../src/pythonsyntaxhighlighter.h \
@@ -223,6 +226,7 @@ HEADERS += \
     tst_snapshot_helpers_extra.h \
     tst_assistant_smoke.h \
     tst_python_console.h \
+    tst_session_log.h \
     tst_roomapi_help.h \
     tst_project_editor_dialogs.h \
     tst_core_import_export.h \

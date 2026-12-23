@@ -24,6 +24,7 @@
 #include "ui_mainwindow.h"
 
 #include "property.h"
+#include "sessionlog.h"
 
 /*!******************************************************************************************************************
  * \brief Deletes a folder recursively without following directory symlinks (Door #36).
@@ -604,6 +605,8 @@ void MainWindow::copySelectedProject()
     foreach(QTreeWidgetItem *item, items) {
         if(!item->text(0).isEmpty()) {
             addProjectToBeCopied(item->text(0));
+            logLmCommand(QStringLiteral("copy_library(%1)")
+                             .arg(SessionLog::pyQuote(item->text(0))));
         }
     }
 }
@@ -630,6 +633,8 @@ void MainWindow::pasteSelectedData()
                 QString targetName = generateCopyName(projName, QFileInfo(projPath).absolutePath());
 
                 QString libName = QFileInfo(targetName).completeBaseName();
+                logLmCommand(QStringLiteral("paste_library(%1, %2)")
+                                 .arg(SessionLog::pyQuote(projName), SessionLog::pyQuote(libName)));
                 info(QString("Coping '%1'' to '%2'...").arg(projName).arg(libName), false);
 
                 copyDir(projPath, targetName);
@@ -715,6 +720,8 @@ void MainWindow::pasteSelectedData()
             }
         }
 
+        logLmCommand(QStringLiteral("paste_cell(%1, %2)")
+                         .arg(SessionLog::pyQuote(groupName), SessionLog::pyQuote(tarLibName)));
         info(tr("Pasted cell '%1' into library '%2'.").arg(groupName, tarLibName), false);
         loadGroups(tarLibName);
         for(int i = 0; i < m_ui->listGroups->count(); ++i) {
@@ -831,6 +838,10 @@ void MainWindow::pasteSelectedData()
                 }
             }
 
+            logLmCommand(QStringLiteral("paste_view(%1, %2, %3)")
+                             .arg(SessionLog::pyQuote(tarLibName),
+                                  SessionLog::pyQuote(tarGroupName),
+                                  SessionLog::pyQuote(destPath)));
             info(tr("Pasted view '%1' to '%2'").arg(viewPath, destPath), false);
             ++pasted;
             setStateChanged();
@@ -956,6 +967,8 @@ void MainWindow::removeSelectedProject()
     bool changed = false;
     for(const QString &libName : libNames) {
         const QString libPath = getLibraryPath(libName);
+        logLmCommand(QStringLiteral("delete_library(%1)")
+                         .arg(SessionLog::pyQuote(libName)));
 
         for(int j = 0; j < m_ui->treeLibs->topLevelItemCount(); ++j) {
             QTreeWidgetItem *item = m_ui->treeLibs->topLevelItem(j);

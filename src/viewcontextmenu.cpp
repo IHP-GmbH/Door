@@ -24,6 +24,7 @@
 
 #include "property.h"
 #include "mainwindow.h"
+#include "sessionlog.h"
 #include "ui_mainwindow.h"
 
 #include "gds/gdsreader.h"
@@ -2270,6 +2271,10 @@ void MainWindow::copySelectedView()
 
     m_copyData.clear();
     addViewToBeCopied(viewPath);
+    logLmCommand(QStringLiteral("copy_view(%1, %2, %3)")
+                     .arg(SessionLog::pyQuote(libName),
+                          SessionLog::pyQuote(groupName),
+                          SessionLog::pyQuote(viewName)));
 }
 
 /*!*********************************************************************************************************************
@@ -2429,6 +2434,10 @@ void MainWindow::removeSelectedView()
             continue;
         }
         removedViews.insert(viewName);
+        logLmCommand(QStringLiteral("delete_view(%1, %2, %3)")
+                         .arg(SessionLog::pyQuote(libName),
+                              SessionLog::pyQuote(groupName),
+                              SessionLog::pyQuote(viewName)));
 
         const QString key = getLibraryKeyPrefix() + libName + "/" + groupName + "/" + viewName;
 
