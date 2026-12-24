@@ -457,9 +457,32 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
     QSet<QString> skippedSet;
     QSet<QString> nonWalkableSet;
     QSet<QString> unresolvedSet;
+    QHash<QString, QString> treeLabels;
+    QHash<QString, QStringList> treeChildren;
+    QStringList printRoots;
 #ifndef LIBMAN_NO_ROOM
     QHash<QString, QStringList> cellsByLibrary;
     QHash<QString, QString> masterLibraryCache;
+    RoomCellReader::CoreHierarchy startHier;
+    bool haveStartHier = false;
+#endif
+
+    auto treeKey = [](const QString &nodeLibrary, const QString &nodeCell, const QString &nodeView) {
+        return nodeLibrary + QLatin1Char('\n') + nodeCell + QLatin1Char('\n') + nodeView;
+    };
+    auto rememberNode = [&](const QString &key, const QString &label) {
+        if (!treeLabels.contains(key)) {
+            treeLabels.insert(key, label);
+        }
+    };
+#ifndef LIBMAN_NO_ROOM
+    auto rememberChild = [&](const QString &parentKey, const QString &childKey, const QString &label) {
+        rememberNode(childKey, label);
+        QStringList &children = treeChildren[parentKey];
+        if (!children.contains(childKey)) {
+            children << childKey;
+        }
+    };
 #endif
 
     auto mark = [](QStringList *out, QSet<QString> *seen, const QString &line) {
@@ -519,8 +542,10 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
 
         const bool skipLib = skip.contains(node.library) && node.library != library;
         if (skipLib) {
-            mark(&skipped, &skippedSet, node.library + QLatin1Char('/') + node.cell
-                               + (pdkMembers.contains(node.library) ? QStringLiteral(" (PDK)") : QString()));
+            const QString skippedLabel = node.library + QLatin1Char('/') + node.cell
+                + (pdkMembers.contains(node.library) ? QStringLiteral(" (PDK)") : QString());
+            rememberNode(key, skippedLabel);
+            mark(&skipped, &skippedSet, skippedLabel);
             continue;
         }
 
@@ -528,8 +553,10 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
         if (roomPath.isEmpty()) {
             const QString native = getViewPath(node.library, node.cell, node.view);
             if (!native.isEmpty() && QFileInfo::exists(native)) {
-                mark(&nonWalkable, &nonWalkableSet, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
-                mark(&kept, &keptSet, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
+                const QString nativeLabel = node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view;
+                rememberNode(key, node.cell);
+                mark(&nonWalkable, &nonWalkableSet, nativeLabel);
+                mark(&kept, &keptSet, nativeLabel);
             } else if (node.library == library && node.cell == cell) {
                 QApplication::restoreOverrideCursor();
                 return lmFail(errorOut, tr("No view '%1' for %2/%3.").arg(node.view, node.library, node.cell));
@@ -538,9 +565,14 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
         }
 
         mark(&kept, &keptSet, node.library + QLatin1Char('/') + node.cell + QLatin1Char('/') + node.view);
+        rememberNode(key, node.library == library ? node.cell
+                                                  : node.library + QLatin1Char('/') + node.cell);
 
 #ifdef LIBMAN_NO_ROOM
         Q_UNUSED(roomPath);
+        if (printRoots.isEmpty()) {
+            printRoots << key;
+        }
 #else
         RoomCellReader::CoreHierarchy hier;
         const QString cacheKey = QFileInfo(roomPath).absoluteFilePath();
@@ -561,6 +593,10 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
             entry->hierarchy = hier;
             entry->loaded = true;
             entry->errors = reader.getErrors();
+        }
+        if (!haveStartHier && node.library == library && node.cell == cell && node.view == startView) {
+            startHier = hier;
+            haveStartHier = true;
         }
 
         QStringList roots;
@@ -614,21 +650,33 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
             if (fileCell != node.cell) {
                 mark(&kept, &keptSet, node.library + QLatin1Char('/') + fileCell + QLatin1Char('/') + node.view);
             }
+            const QString fileKey = treeKey(node.library, fileCell, node.view);
+            rememberNode(fileKey, node.library == library ? fileCell
+                                                          : node.library + QLatin1Char('/') + fileCell);
             const QStringList children = childrenByCell.value(fileCell);
             for (const QString &master : children) {
                 if (master.isEmpty()) {
                     continue;
                 }
                 if (hier.allCells.contains(master)) {
+                    rememberChild(fileKey, treeKey(node.library, master, node.view),
+                                  node.library == library ? master
+                                                          : node.library + QLatin1Char('/') + master);
                     filePending.append(master);
                     continue;
                 }
                 const QString masterLib = resolveMaster(node.library, master);
                 if (masterLib.isEmpty()) {
+                    rememberChild(fileKey, QStringLiteral("?") + QLatin1Char('\n') + master, master);
                     mark(&unresolved, &unresolvedSet, master);
                     continue;
                 }
-                pending.append({masterLib, master, nextViewFor(masterLib, master, node.view)});
+                const QString masterView = nextViewFor(masterLib, master, node.view);
+                const bool masterSkipped = skip.contains(masterLib) && masterLib != library;
+                const QString masterLabel = masterLib + QLatin1Char('/') + master
+                    + (masterSkipped && pdkMembers.contains(masterLib) ? QStringLiteral(" (PDK)") : QString());
+                rememberChild(fileKey, treeKey(masterLib, master, masterView), masterLabel);
+                pending.append({masterLib, master, masterView});
             }
         }
 #endif
@@ -643,14 +691,83 @@ bool MainWindow::collectHierarchyWalk(const QString &library,
     }
 
     info(tr("Hierarchy %1/%2/%3").arg(library, cell, startView), false);
-    const int keptLimit = 200;
-    const int keptShown = qMin(kept.size(), keptLimit);
-    for (int i = 0; i < keptShown; ++i) {
-        info(QStringLiteral("  ") + kept.at(i), false);
+#ifndef LIBMAN_NO_ROOM
+    if (haveStartHier) {
+        QStringList layoutRoots;
+        if (startHier.allCells.contains(cell)) {
+            layoutRoots << cell;
+        } else {
+            layoutRoots = startHier.topCells;
+            if (layoutRoots.size() == 1) {
+                const QStringList topChildren = startHier.children.value(layoutRoots.first());
+                if (!topChildren.isEmpty()) {
+                    layoutRoots = topChildren;
+                }
+            }
+        }
+        for (const QString &rootCell : layoutRoots) {
+            const QString rootKey = treeKey(library, rootCell, startView);
+            rememberNode(rootKey, rootCell);
+            printRoots << rootKey;
+        }
     }
-    if (kept.size() > keptLimit) {
-        info(tr("  ... %1 more cell(s)").arg(kept.size() - keptLimit), false);
+#endif
+    if (printRoots.isEmpty()) {
+        const QString startKey = treeKey(library, cell, startView);
+        rememberNode(startKey, cell);
+        printRoots << startKey;
     }
+
+    const int lineCap = 500000;
+    struct TreeFrame {
+        QString key;
+        QString prefix;
+        int nextChild = 0;
+    };
+    m_hierarchyTreeLines.clear();
+    m_hierarchyTreeNext = 0;
+    for (int rootIndex = 0; rootIndex < printRoots.size(); ++rootIndex) {
+        if (m_hierarchyTreeLines.size() >= lineCap) {
+            break;
+        }
+        const QString rootKey = printRoots.at(rootIndex);
+        m_hierarchyTreeLines << treeLabels.value(rootKey, rootKey);
+        QVector<TreeFrame> stack;
+        stack.append({rootKey, QString(), 0});
+        QSet<QString> path;
+        path.insert(rootKey);
+        while (!stack.isEmpty() && m_hierarchyTreeLines.size() < lineCap) {
+            TreeFrame &frame = stack.last();
+            const QStringList kids = treeChildren.value(frame.key);
+            if (frame.nextChild >= kids.size()) {
+                path.remove(frame.key);
+                stack.removeLast();
+                continue;
+            }
+            const int childIndex = frame.nextChild++;
+            const QString childKey = kids.at(childIndex);
+            const bool last = childIndex + 1 == kids.size();
+            const QString branch = last ? QStringLiteral("\u2514\u2500\u2500 ")
+                                        : QStringLiteral("\u251C\u2500\u2500 ");
+            QString label = treeLabels.value(childKey, childKey);
+            const bool cycle = path.contains(childKey);
+            if (cycle) {
+                label += QStringLiteral(" (cycle)");
+            }
+            m_hierarchyTreeLines << frame.prefix + branch + label;
+            if ((m_hierarchyTreeLines.size() % 2000) == 0) {
+                QApplication::processEvents();
+            }
+            if (cycle) {
+                continue;
+            }
+            const QString childPrefix = frame.prefix + (last ? QStringLiteral("    ")
+                                                             : QStringLiteral("\u2502   "));
+            path.insert(childKey);
+            stack.append({childKey, childPrefix, 0});
+        }
+    }
+    printHierarchyTreePage();
     info(tr("Cells: %1").arg(kept.size()), false);
     info(tr("Skipped libraries:"), false);
     if (skipped.isEmpty()) {

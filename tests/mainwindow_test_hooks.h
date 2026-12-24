@@ -5,13 +5,17 @@
 #include "ui_mainwindow.h"
 
 #include <QListWidget>
+#include <QTextBlock>
+#include <QTextDocument>
 #include <QTextEdit>
+#include <QTextFragment>
 #include <QMap>
 #include <QPair>
 #include <QStringList>
 #include <QJsonObject>
 #include <QTreeWidget>
 #include <QTreeWidgetItem>
+#include <QUrl>
 
 /*!
  * \brief Test-only accessors for private MainWindow helpers (LIBMAN_TESTING builds).
@@ -135,6 +139,31 @@ public:
     static QString messagesText(MainWindow *w)
     {
         return w->m_ui->textMessages->toPlainText();
+    }
+
+    static void continueHierarchyTree(MainWindow *w)
+    {
+        w->continueHierarchyTree();
+    }
+
+    static void clickLogAnchor(MainWindow *w, const QString &href)
+    {
+        w->onLogAnchorClicked(QUrl(href));
+    }
+
+    static QString firstHierarchyMoreAnchor(MainWindow *w)
+    {
+        const QTextDocument *doc = w->m_ui->textMessages->document();
+        for (QTextBlock block = doc->begin(); block != doc->end(); block = block.next()) {
+            for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it) {
+                const QTextFragment fragment = it.fragment();
+                if (fragment.charFormat().isAnchor()
+                    && fragment.charFormat().anchorHref() == QLatin1String("door-hierarchy:more")) {
+                    return fragment.text();
+                }
+            }
+        }
+        return QString();
     }
 
     static QString resolveProjectPath(MainWindow *w, const QString &projectsFile, const QString &rawPath)

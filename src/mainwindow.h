@@ -562,6 +562,9 @@ private:
     void                                info(const QString &msg, bool clear = false);
     void                                error(const QString &msg, bool clear = false);
     void                                appendLogFileLink(const QString &filePath, const QString &label = QString());
+    void                                appendHierarchyMoreLink(int remaining);
+    void                                printHierarchyTreePage();
+    void                                continueHierarchyTree();
     void                                openLayoutFileInKLayout(const QString &layoutPath, const QString &cellName = QString());
 
     void                                initIcons();
@@ -919,6 +922,8 @@ private:
     QHash<QString, std::shared_ptr<OasCacheEntry>> m_oasCache;             /*!< OASIS hierarchy cache: abs path -> entry. */
     QHash<QString, std::shared_ptr<LStreamCacheEntry>> m_lstreamCache;     /*!< LStream hierarchy cache: abs path -> entry. */
     QHash<QString, std::shared_ptr<CoreCacheEntry>> m_coreCache;           /*!< ROOM hierarchy cache: abs path -> entry. */
+    QStringList                         m_hierarchyTreeLines;              /*!< Last Show Hierarchy tree, printed in pages. */
+    int                                 m_hierarchyTreeNext = 0;           /*!< Next unprinted hierarchy tree line. */
     SnapshotView                       *m_snapshotView = nullptr;         /*!< Schematic/symbol thumbnail under the view list. */
     quint64                             m_snapshotRequestId = 0;          /*!< Ignores stale async snapshot results. */
     ProjectEditor                      *m_projectEditor = nullptr;        /*!< .projects editor pane in the main splitter. */

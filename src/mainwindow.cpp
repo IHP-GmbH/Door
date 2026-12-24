@@ -1722,8 +1722,50 @@ void MainWindow::showMessagesMenu(const QPoint &pos)
 /*!*******************************************************************************************************************
  * \brief Opens a layout file in KLayout when the user clicks a log link.
  **********************************************************************************************************************/
+void MainWindow::appendHierarchyMoreLink(int remaining)
+{
+    const QString label = tr("  ... %1 more cell(s)").arg(remaining);
+    const QString html = QStringLiteral("<a href=\"door-hierarchy:more\" style=\"color:#0645ad;text-decoration:underline;\">%1</a>")
+                             .arg(label.toHtmlEscaped());
+
+    QTextCursor cursor = logCursorAtEnd(m_ui->textMessages, false);
+    const QTextCharFormat plainFmt = logPlainCharFormat();
+    cursor.insertText(QStringLiteral("[INFO] "), plainFmt);
+    cursor.insertHtml(html);
+    cursor.insertText(QStringLiteral("\n"), plainFmt);
+    cursor.setCharFormat(plainFmt);
+    m_ui->textMessages->setTextCursor(cursor);
+    SessionLog::instance().writeOutput(QStringLiteral("[INFO] ") + label);
+}
+
+void MainWindow::printHierarchyTreePage()
+{
+    const int pageSize = 200;
+    const int end = qMin(m_hierarchyTreeNext + pageSize, m_hierarchyTreeLines.size());
+    for (; m_hierarchyTreeNext < end; ++m_hierarchyTreeNext) {
+        info(m_hierarchyTreeLines.at(m_hierarchyTreeNext), false);
+    }
+    const int remaining = m_hierarchyTreeLines.size() - m_hierarchyTreeNext;
+    if (remaining > 0) {
+        appendHierarchyMoreLink(remaining);
+    }
+}
+
+void MainWindow::continueHierarchyTree()
+{
+    if (m_hierarchyTreeNext >= m_hierarchyTreeLines.size()) {
+        return;
+    }
+    printHierarchyTreePage();
+}
+
 void MainWindow::onLogAnchorClicked(const QUrl &url)
 {
+    if (url.scheme() == QLatin1String("door-hierarchy")) {
+        continueHierarchyTree();
+        return;
+    }
+
     const QString path = url.toLocalFile();
     if(path.isEmpty() || !QFileInfo::exists(path)) {
         error(tr("File not found: %1").arg(url.toString()), false);

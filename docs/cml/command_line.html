@@ -117,7 +117,7 @@ category_set_cells("work", "gates", ["inv", "nand"])
 category_rename("work", "gates", "logic")</pre>
 
   <h2 id="hierarchy_walk"><span class="sig">hierarchy_walk(library, cell, view="", skip_libraries=[])</span></h2>
-  <p>Walks ROOM instances from the selected cell/view. Masters are resolved in the current library, then attached tech libraries, then PDK libraries. PDK cells and <code>skip_libraries</code> are listed separately and not expanded. A native layout without <code>*.layout.room</code> is marked non-walkable.</p>
+  <p>Walks ROOM instances from the selected cell/view and prints the same instance tree as the layout view. Masters are resolved in the current library, then attached tech libraries, then PDK libraries. PDK cells and <code>skip_libraries</code> are listed separately and not expanded. A native layout without <code>*.layout.room</code> is marked non-walkable. Messages shows the first 200 tree lines; click <code>... more cell(s)</code> to print the next page.</p>
   <pre>hierarchy_walk("work", "top", "schematic", ["sg13g2_stdcell"])</pre>
 
   <h2 id="copy_wizard"><span class="sig">copy_wizard(mode, library, dest_library, cell="", view="", new_name="", views=[], skip_libraries=[], cell_filter="", view_filter="", update_instances="new_copies_only")</span></h2>

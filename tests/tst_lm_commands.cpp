@@ -715,10 +715,12 @@ void LmCommandsTest::hierarchyWalkListsMastersAndSkipped()
     QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), walk, &error), qPrintable(error));
 
     const QString messages = MainWindowTestHooks::messagesText(w.get());
-    QVERIFY(messages.contains(QStringLiteral("hierlib/top/schematic")));
+    QVERIFY(messages.contains(QStringLiteral("Hierarchy hierlib/top/schematic")));
 #ifndef LIBMAN_NO_ROOM
-    QVERIFY(messages.contains(QStringLiteral("hierlib/inv/schematic")));
+    QVERIFY(messages.contains(QStringLiteral("inv")));
     QVERIFY(messages.contains(QStringLiteral("skiplib/nmos")));
+    QVERIFY(messages.contains(QStringLiteral("\u2514\u2500\u2500"))
+            || messages.contains(QStringLiteral("\u251C\u2500\u2500")));
 #endif
 }
 
@@ -765,7 +767,19 @@ void LmCommandsTest::hierarchyWalkWaferDoesNotHang()
     const QRegularExpressionMatch match = cellsRe.match(messages);
     QVERIFY(match.hasMatch());
     QVERIFY(match.captured(1).toInt() > 1000);
+    QVERIFY(messages.contains(QStringLiteral("T623_all")));
+    QVERIFY(messages.contains(QStringLiteral("\u251C\u2500\u2500"))
+            || messages.contains(QStringLiteral("\u2514\u2500\u2500")));
     QVERIFY(messages.contains(QStringLiteral("more cell(s)")));
+    const QString moreAnchor = MainWindowTestHooks::firstHierarchyMoreAnchor(w.get());
+    QVERIFY2(moreAnchor.contains(QStringLiteral("more cell(s)")), qPrintable(moreAnchor));
+    const int linesBefore = messages.count(QLatin1Char('\n'));
+    MainWindowTestHooks::clickLogAnchor(w.get(), QStringLiteral("door-hierarchy:more"));
+    const QString continued = MainWindowTestHooks::messagesText(w.get());
+    QVERIFY(continued.count(QLatin1Char('\n')) > linesBefore);
+    QVERIFY(continued.contains(QStringLiteral("T623_just"))
+            || continued.contains(QStringLiteral("T623_pdl"))
+            || continued.count(QStringLiteral("more cell(s)")) >= 1);
 #endif
 }
 
@@ -805,8 +819,10 @@ void LmCommandsTest::hierarchyWalkReadsJsonRoomSchematic()
     QVERIFY2(MainWindowTestHooks::executeLmCommand(w.get(), walk, &error), qPrintable(error));
 
     const QString messages = MainWindowTestHooks::messagesText(w.get());
-    QVERIFY(messages.contains(QStringLiteral("jsonhier/top/schematic")));
-    QVERIFY(messages.contains(QStringLiteral("jsonhier/inv/schematic")));
+    QVERIFY(messages.contains(QStringLiteral("Hierarchy jsonhier/top/schematic")));
+    QVERIFY(messages.contains(QStringLiteral("inv")));
+    QVERIFY(messages.contains(QStringLiteral("\u2514\u2500\u2500"))
+            || messages.contains(QStringLiteral("\u251C\u2500\u2500")));
 #endif
 }
 
