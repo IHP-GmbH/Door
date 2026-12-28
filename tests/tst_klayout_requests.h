@@ -13,6 +13,8 @@ private slots:
     void sendKLayoutSelectRequest_emptyCommandFile_returnsFalse();
     void sendKLayoutSelectRequest_writesJsonCommand();
     void createKLayoutServerScript_createsPythonFile();
+    void buildKLayoutLaunchEnvironment_windowsSetsBundledTclLibrary();
+    void buildKLayoutLaunchEnvironment_windowsKeepsCallerTclLibrary();
 
     void resolveKLayoutRootCell_prefersGroupWhenPresent();
     void resolveKLayoutRootCell_singleTopCell();

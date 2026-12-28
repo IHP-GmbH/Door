@@ -5,6 +5,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QProcessEnvironment>
 #include <QTemporaryDir>
 #include <QTextStream>
 
@@ -150,6 +151,66 @@ void KLayoutRequestsTest::createKLayoutServerScript_createsPythonFile()
             text.contains("load_layout"));
 
     QFile::remove(scriptPath);
+}
+
+void KLayoutRequestsTest::buildKLayoutLaunchEnvironment_windowsSetsBundledTclLibrary()
+{
+#ifndef Q_OS_WIN
+    QSKIP("Windows KLayout bundle Tcl paths");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString exe = dir.filePath(QStringLiteral("klayout.exe"));
+    {
+        QFile f(exe);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("dummy");
+    }
+    QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("lib/tcl8.6")));
+    QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("lib/tk8.6")));
+    {
+        QFile init(QDir(dir.path()).filePath(QStringLiteral("lib/tcl8.6/init.tcl")));
+        QVERIFY(init.open(QIODevice::WriteOnly | QIODevice::Text));
+        init.write("# tcl\n");
+    }
+
+    const QProcessEnvironment env =
+        buildKLayoutLaunchEnvironment(QProcessEnvironment(), exe, QString());
+    QCOMPARE(QDir::cleanPath(env.value(QStringLiteral("TCL_LIBRARY"))),
+             QDir::cleanPath(QDir(dir.path()).filePath(QStringLiteral("lib/tcl8.6"))));
+    QCOMPARE(QDir::cleanPath(env.value(QStringLiteral("TK_LIBRARY"))),
+             QDir::cleanPath(QDir(dir.path()).filePath(QStringLiteral("lib/tk8.6"))));
+#endif
+}
+
+void KLayoutRequestsTest::buildKLayoutLaunchEnvironment_windowsKeepsCallerTclLibrary()
+{
+#ifndef Q_OS_WIN
+    QSKIP("Windows KLayout bundle Tcl paths");
+#else
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+
+    const QString exe = dir.filePath(QStringLiteral("klayout.exe"));
+    {
+        QFile f(exe);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("dummy");
+    }
+    QVERIFY(QDir(dir.path()).mkpath(QStringLiteral("lib/tcl8.6")));
+    {
+        QFile init(QDir(dir.path()).filePath(QStringLiteral("lib/tcl8.6/init.tcl")));
+        QVERIFY(init.open(QIODevice::WriteOnly | QIODevice::Text));
+        init.write("# tcl\n");
+    }
+
+    QProcessEnvironment parent;
+    parent.insert(QStringLiteral("TCL_LIBRARY"), QStringLiteral("C:/custom/tcl8.6"));
+    const QProcessEnvironment env = buildKLayoutLaunchEnvironment(parent, exe, QString());
+    QCOMPARE(QDir::cleanPath(env.value(QStringLiteral("TCL_LIBRARY"))),
+             QDir::cleanPath(QStringLiteral("C:/custom/tcl8.6")));
+#endif
 }
 
 void KLayoutRequestsTest::resolveKLayoutRootCell_prefersGroupWhenPresent()

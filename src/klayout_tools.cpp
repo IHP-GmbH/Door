@@ -344,11 +344,13 @@ QString klayoutAliveFilePath(const QString &cmdFile)
     return cmdFile + QStringLiteral(".alive");
 }
 
+} // namespace
+
 QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &parent,
                                                     const QString &toolProgram,
                                                     const QString &projectFile,
-                                                    const QString &pdkRoot = QString(),
-                                                    const QString &pdkName = QString())
+                                                    const QString &pdkRoot,
+                                                    const QString &pdkName)
 {
     QProcessEnvironment env;
 
@@ -458,6 +460,34 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
         if(!pluginDirs.isEmpty()) {
             env.insert(QStringLiteral("QT_PLUGIN_PATH"), pluginDirs.join(QLatin1Char(';')));
         }
+
+        // Door #47: the portable bundle keeps Tcl/Tk scripts in lib/ next to
+        // klayout.exe. Tcl searches ../lib relative to that folder, so point
+        // TCL_LIBRARY / TK_LIBRARY at the bundled trees. A caller value wins.
+        auto applyBundledTclDir = [&](const QString &envName,
+                                      const QString &relative,
+                                      const QString &marker) {
+            const QString parentValue = parent.value(envName).trimmed();
+            if(!parentValue.isEmpty()) {
+                env.insert(envName, QDir::toNativeSeparators(parentValue));
+                return;
+            }
+            const QString bundled = QDir(toolFi.absolutePath()).filePath(relative);
+            if(!marker.isEmpty()) {
+                if(!QFileInfo::exists(QDir(bundled).filePath(marker))) {
+                    return;
+                }
+            } else if(!QDir(bundled).exists()) {
+                return;
+            }
+            env.insert(envName, QDir::toNativeSeparators(QFileInfo(bundled).absoluteFilePath()));
+        };
+        applyBundledTclDir(QStringLiteral("TCL_LIBRARY"),
+                           QStringLiteral("lib/tcl8.6"),
+                           QStringLiteral("init.tcl"));
+        applyBundledTclDir(QStringLiteral("TK_LIBRARY"),
+                           QStringLiteral("lib/tk8.6"),
+                           QString());
     }
 #endif
 
@@ -547,6 +577,8 @@ QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &par
 
     return env;
 }
+
+namespace {
 
 bool launchKLayoutDetached(const QString &program,
                            const QStringList &args,
@@ -827,7 +859,10 @@ bool KLayoutTools::ensureServerRunning(const QString &tool, const QString &proje
     }
 
     QStringList args = toolCmd.prefixArgs;
-    args << QStringLiteral("-rr") << m_serverScript;
+    // KLayout starts in viewer mode unless edit-mode is on in klayoutrc.
+    // Viewer mode hides Instance and the other drawing tools, so a library
+    // PCell can be selected and still never land on the layout.
+    args << QStringLiteral("-e") << QStringLiteral("-rr") << m_serverScript;
 
     QString cmdLine = program;
     for(const QString &arg : args) {
@@ -1460,7 +1495,7 @@ void KLayoutTools::openLayoutFile(const QString &tool,
 
     const QString program = resolveToolExecutable(tool);
     QStringList args = parts.mid(1);
-    args << QStringLiteral("-r") << scriptPath;
+    args << QStringLiteral("-e") << QStringLiteral("-r") << scriptPath;
     startToolWithTempScript(program, args, scriptPath);
 }
 
@@ -1520,7 +1555,7 @@ void KLayoutTools::openLayoutWithOverlay(const QString &tool,
 
     const QString program = resolveToolExecutable(tool);
     QStringList args = parts.mid(1);
-    args << QStringLiteral("-r") << scriptPath;
+    args << QStringLiteral("-e") << QStringLiteral("-r") << scriptPath;
     startToolWithTempScript(program, args, scriptPath);
 }
 

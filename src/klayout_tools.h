@@ -2,8 +2,16 @@
 #define KLAYOUT_TOOLS_H
 
 #include <QObject>
+#include <QProcessEnvironment>
 #include <QString>
 #include <QStringList>
+
+/*! Build the environment Door passes to KLayout. Windows fills bundled Tcl/Tk paths (Door #47). */
+QProcessEnvironment buildKLayoutLaunchEnvironment(const QProcessEnvironment &parent,
+                                                    const QString &toolProgram,
+                                                    const QString &projectFile,
+                                                    const QString &pdkRoot = QString(),
+                                                    const QString &pdkName = QString());
 
 /*!*******************************************************************************************************************
  * \brief KLayout integration: persistent server, layout open scripts, and batch XOR.
