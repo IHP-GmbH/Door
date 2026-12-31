@@ -37,7 +37,28 @@ if [ -f "$STAMP_FILE" ] && [ -f "$OUT_DIR/cell.capnp.cc" ]; then
     exit 0
 fi
 
+# The generated schemas are committed. CI must not depend on Codeberg being up.
+if [ -f "$OUT_DIR/cell.capnp" ] && [ -f "$OUT_DIR/cell.capnp.cc" ]; then
+    echo "Using committed LStream schemas at $OUT_DIR"
+    touch "$STAMP_FILE"
+    exit 0
+fi
+
 mkdir -p "$(dirname "$REPO_DIR")"
+
+clone_lstream() {
+    local attempt=1
+    while [ "$attempt" -le 5 ]; do
+        if git clone "$GIT_URL" "$REPO_DIR"; then
+            return 0
+        fi
+        echo "LStream clone failed (attempt $attempt), retrying..."
+        rm -rf "$REPO_DIR"
+        sleep $((attempt * 3))
+        attempt=$((attempt + 1))
+    done
+    return 1
+}
 
 if [ ! -d "$REPO_DIR/.git" ]; then
     if [ -e "$REPO_DIR" ]; then
@@ -45,11 +66,28 @@ if [ ! -d "$REPO_DIR/.git" ]; then
         echo "Remove it so LStream schemas can be fetched automatically: rm -rf \"$REPO_DIR\""
         exit 1
     fi
-    git clone "$GIT_URL" "$REPO_DIR"
+    if ! clone_lstream; then
+        echo "ERROR: could not clone $GIT_URL"
+        exit 1
+    fi
 fi
 
 cd "$REPO_DIR"
-git fetch --tags origin
+fetch_ok=0
+attempt=1
+while [ "$attempt" -le 5 ]; do
+    if git fetch --tags origin; then
+        fetch_ok=1
+        break
+    fi
+    echo "LStream fetch failed (attempt $attempt), retrying..."
+    sleep $((attempt * 3))
+    attempt=$((attempt + 1))
+done
+if [ "$fetch_ok" -ne 1 ]; then
+    echo "ERROR: could not fetch $GIT_URL"
+    exit 1
+fi
 
 case "$VERSION_MODE" in
   branch)

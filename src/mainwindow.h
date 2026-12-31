@@ -513,6 +513,7 @@ private:
     void                                loadSettings();
     void                                warmWslForXschemIfNeeded();
     void                                updateMessagesPanelVisibility();
+    void                                updateMessagesLogTitle();
     void                                setupPythonConsole();
     void                                setupPythonCompleter();
     void                                refreshPythonCompleter();
@@ -728,7 +729,7 @@ private:
     QString                             ensureLayoutRoomForEmSetup(const QString &libName,
                                                                    const QString &cellName,
                                                                    QString *errorMsg = nullptr);
-    /*! Insert/update layout_room in model.py before launching EMStudio. */
+    /*! Insert/update layout_room in model.py before launching the EM tool. */
     bool                                prepareEmSetupModelLayoutRoom(const QString &modelPath,
                                                                       const QString &libName,
                                                                       const QString &cellName,

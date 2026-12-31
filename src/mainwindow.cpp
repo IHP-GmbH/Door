@@ -433,6 +433,7 @@ MainWindow::MainWindow(const QString &projFile, const QString &runDir, QWidget *
     m_ui->setupUi(this);
 
     SessionLog::instance().openForDirectory(m_runDirectory);
+    updateMessagesLogTitle();
 
     m_ui->actionProjects->setVisible(false);
     m_ui->textMessages->setReadOnly(true);
@@ -3417,12 +3418,13 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
     }
 
     // ------------------------------------------------------------
-    // emsetup: open model.py (EMStudio if configured) or the variant folder
+    // emsetup: open model.py with the EM tool chosen in Tool Manager.
     // ------------------------------------------------------------
     if(isEmSetupViewName(viewName) || type == ItemViewEmSetup || type == ItemEmSetupVariant) {
         QString modelPath;
         QFileInfo fi(viewPath);
-        if(fi.isFile() && fi.fileName().endsWith(QLatin1String(".py"), Qt::CaseInsensitive)) {
+        if(fi.isFile()
+           && fi.fileName().compare(QStringLiteral("model.py"), Qt::CaseInsensitive) == 0) {
             modelPath = fi.absoluteFilePath();
         } else if(fi.isDir()) {
             const QString direct = QDir(viewPath).filePath(QStringLiteral("model.py"));
@@ -3434,47 +3436,47 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
                 if(QFileInfo::exists(nominal)) {
                     modelPath = nominal;
                 } else {
-                    const QFileInfoList pys = QDir(viewPath).entryInfoList(
-                        QStringList() << QStringLiteral("*.py"), QDir::Files, QDir::Name);
-                    if(!pys.isEmpty()) {
-                        modelPath = pys.first().absoluteFilePath();
-                    } else {
-                        const QFileInfoList nested = QDir(viewPath).entryInfoList(
-                            QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
-                        for(const QFileInfo &sub : nested) {
-                            const QString cand = QDir(sub.absoluteFilePath()).filePath(QStringLiteral("model.py"));
-                            if(QFileInfo::exists(cand)) {
-                                modelPath = cand;
-                                break;
-                            }
+                    const QFileInfoList nested = QDir(viewPath).entryInfoList(
+                        QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+                    for(const QFileInfo &sub : nested) {
+                        const QString cand = QDir(sub.absoluteFilePath()).filePath(QStringLiteral("model.py"));
+                        if(QFileInfo::exists(cand)) {
+                            modelPath = cand;
+                            break;
                         }
                     }
                 }
             }
         }
 
-        // Tool Manager maps view "emsetup" → EMStudio; nested items (nominal, …)
-        // keep viewName = emsetup so the same tool applies.
-        QString emstudio = getToolByView(QStringLiteral("emsetup"));
-        if(emstudio.isEmpty()) {
-            // View name(s) empty → still use the EM tab tool list / default row.
-            emstudio = resolveViewToolPath(loadViewTools(m_properties, QStringLiteral("EM")),
-                                           const_cast<MainWindow *>(this));
+        const QVector<ViewToolEntry> emTools = loadViewTools(m_properties, QStringLiteral("EM"));
+        int usableEmTools = 0;
+        for(const ViewToolEntry &entry : emTools) {
+            if(!entry.path.trimmed().isEmpty()) {
+                ++usableEmTools;
+            }
         }
-        if(emstudio.isEmpty() && m_properties->exists(QStringLiteral("EMSTUDIO"))) {
-            emstudio = m_properties->get<QString>(QStringLiteral("EMSTUDIO")).trimmed();
+        QString emTool;
+        if(usableEmTools > 0) {
+            // Several EM tools: ask, even when one row is marked default.
+            emTool = resolveViewToolPath(emTools, const_cast<MainWindow *>(this), true);
+            if(emTool.isEmpty()) {
+                return;
+            }
+        } else if(m_properties->exists(QStringLiteral("EMSTUDIO"))) {
+            emTool = m_properties->get<QString>(QStringLiteral("EMSTUDIO")).trimmed();
         }
-        if(emstudio.isEmpty()) {
-            emstudio = QStandardPaths::findExecutable(QStringLiteral("EMStudio"));
+        if(emTool.isEmpty()) {
+            emTool = QStandardPaths::findExecutable(QStringLiteral("EMStudio"));
 #ifdef Q_OS_WIN
-            if(emstudio.isEmpty()) {
-                emstudio = QStandardPaths::findExecutable(QStringLiteral("EMStudio.exe"));
+            if(emTool.isEmpty()) {
+                emTool = QStandardPaths::findExecutable(QStringLiteral("EMStudio.exe"));
             }
 #endif
         }
-        emstudio = resolveToolLaunchPath(emstudio);
-        if(!modelPath.isEmpty() && !emstudio.isEmpty() && QFileInfo::exists(emstudio)) {
-            // Door #17: GDS/OAS → *.layout.room before EMStudio (Palace needs GDS;
+        emTool = resolveToolLaunchPath(emTool);
+        if(!modelPath.isEmpty() && !emTool.isEmpty() && QFileInfo::exists(emTool)) {
+            // Door #17: GDS/OAS → *.layout.room before the EM tool (Palace needs GDS;
             // no oas2palace). Shows CIW status — large layouts can take a while.
             const QString libName = getCurrentLibraryName();
             const QString cellName = getCurrentGroupName();
@@ -3484,7 +3486,7 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
                     && !prepErr.isEmpty()) {
                     // Still launch: model may already point at a usable relative GDS.
                     info(tr("EM setup: could not ensure layout.room (%1); "
-                            "launching EMStudio anyway.")
+                            "launching the EM tool anyway.")
                              .arg(prepErr),
                          false);
                 }
@@ -3511,11 +3513,11 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
             syncEmStudioRoomConverterPreferences(roomPath);
 
             QProcess proc;
-            proc.setProgram(emstudio);
+            proc.setProgram(emTool);
             proc.setArguments(QStringList() << modelPath);
             proc.setProcessEnvironment(env);
             if (!proc.startDetached()) {
-                error(tr("Failed to start EMStudio:\n%1").arg(emstudio), false);
+                error(tr("Failed to start the EM tool:\n%1").arg(emTool), false);
             }
             return;
         }
@@ -3526,7 +3528,7 @@ void MainWindow::on_listViews_itemDoubleClicked(QTreeWidgetItem *item, int colum
                      .arg(QDir::toNativeSeparators(modelPath)));
             return;
         }
-        info(tr("EM setup folder: %1").arg(QDir::toNativeSeparators(viewPath)));
+        info(tr("EM setup needs model.py:\n%1").arg(QDir::toNativeSeparators(viewPath)));
         return;
     }
 
@@ -4193,6 +4195,23 @@ QString MainWindow::helpSymbolFromContext() const
         return sanitize(pythonIdentifierUnderCursor());
     }
     return {};
+}
+
+void MainWindow::updateMessagesLogTitle()
+{
+    if (!m_ui || !m_ui->groupMessages) {
+        return;
+    }
+
+    const QString path = QDir::fromNativeSeparators(SessionLog::instance().filePath());
+    if (path.isEmpty()) {
+        m_ui->groupMessages->setTitle(tr("Messages"));
+        m_ui->groupMessages->setToolTip(QString());
+        return;
+    }
+
+    m_ui->groupMessages->setTitle(tr("Messages (%1)").arg(path));
+    m_ui->groupMessages->setToolTip(path);
 }
 
 void MainWindow::updateMessagesPanelVisibility()

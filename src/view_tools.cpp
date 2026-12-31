@@ -112,7 +112,8 @@ void saveViewTools(Properties *properties, const QString &groupName, const QVect
     }
 }
 
-QString resolveViewToolPath(const QVector<ViewToolEntry> &entries, QWidget *parent)
+QString resolveViewToolPath(const QVector<ViewToolEntry> &entries, QWidget *parent,
+                            bool askWhenMultiple)
 {
     QVector<ViewToolEntry> usable;
     usable.reserve(entries.size());
@@ -138,7 +139,7 @@ QString resolveViewToolPath(const QVector<ViewToolEntry> &entries, QWidget *pare
         }
     }
 
-    if (defaultCount == 1 && defaultIndex >= 0) {
+    if (!askWhenMultiple && defaultCount == 1 && defaultIndex >= 0) {
         return usable.at(defaultIndex).path;
     }
 

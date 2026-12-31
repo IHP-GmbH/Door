@@ -1,6 +1,6 @@
 # Building DOOR
 
-DOOR has two supported build entry points: **qmake** (used in GitHub Actions) and **CMake** (used by VS Code tasks and local IDE workflows). Both fetch **Cap'n Proto** and **LStream schemas** on first build; they are not vendored in git.
+DOOR has two supported build entry points: **qmake** (used in GitHub Actions) and **CMake** (used by VS Code tasks and local IDE workflows). Cap'n Proto is fetched on first build. The LStream `.capnp` schemas and generated C++ are committed; the schema scripts use those files and clone Codeberg only when they are missing.
 
 ---
 

@@ -55,19 +55,53 @@ if exist "!STAMP_FILE!" if exist "!OUT_DIR!/cell.capnp.cc" (
     exit /b 0
 )
 
+rem The generated schemas are committed. CI must not depend on Codeberg being up.
+if exist "!OUT_DIR!/cell.capnp" if exist "!OUT_DIR!/cell.capnp.cc" (
+    echo Using committed LStream schemas at !OUT_DIR!
+    echo built>"!STAMP_FILE!"
+    exit /b 0
+)
+
 if not exist "!REPO_DIR!/.git" (
     if exist "!REPO_DIR!" (
         echo ERROR: !REPO_DIR! exists but is not a git clone.
         echo Remove it so LStream schemas can be fetched automatically: rmdir /s /q "!REPO_DIR!"
         exit /b 1
     )
-    git clone "!GIT_URL!" "!REPO_DIR!"
-    if errorlevel 1 exit /b 1
+    set "CLONE_OK=0"
+    for /L %%n in (1,1,5) do (
+        if "!CLONE_OK!"=="0" (
+            git clone "!GIT_URL!" "!REPO_DIR!"
+            if not errorlevel 1 set "CLONE_OK=1"
+            if "!CLONE_OK!"=="0" (
+                echo LStream clone failed ^(attempt %%n^), retrying...
+                if exist "!REPO_DIR!" rmdir /s /q "!REPO_DIR!"
+                timeout /t %%n /nobreak >nul
+            )
+        )
+    )
+    if not "!CLONE_OK!"=="1" (
+        echo ERROR: could not clone !GIT_URL!
+        exit /b 1
+    )
 )
 
 cd /d "!REPO_DIR!"
-git fetch --tags origin
-if errorlevel 1 exit /b 1
+set "FETCH_OK=0"
+for /L %%n in (1,1,5) do (
+    if "!FETCH_OK!"=="0" (
+        git fetch --tags origin
+        if not errorlevel 1 set "FETCH_OK=1"
+        if "!FETCH_OK!"=="0" (
+            echo LStream fetch failed ^(attempt %%n^), retrying...
+            timeout /t %%n /nobreak >nul
+        )
+    )
+)
+if not "!FETCH_OK!"=="1" (
+    echo ERROR: could not fetch !GIT_URL!
+    exit /b 1
+)
 
 if /I "!VERSION_MODE!"=="branch" (
     for /f %%i in ('git rev-parse origin/!GIT_BRANCH!') do set TARGET_REV=%%i
