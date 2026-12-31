@@ -37,10 +37,27 @@ if [ -f "$STAMP_FILE" ] && [ -f "$OUT_DIR/cell.capnp.cc" ]; then
     exit 0
 fi
 
-# The generated schemas are committed. CI must not depend on Codeberg being up.
-if [ -f "$OUT_DIR/cell.capnp" ] && [ -f "$OUT_DIR/cell.capnp.cc" ]; then
-    echo "Using committed LStream schemas at $OUT_DIR"
+compile_schemas() {
+    pushd "$OUT_DIR" >/dev/null
+    for f in *.capnp; do
+        echo "Generating $f"
+        "$CAPNP_EXE" compile -I . -o c++ "$f"
+    done
+    for f in *.capnp.c++; do
+        [ -e "$f" ] || continue
+        mv "$f" "${f%.c++}.cc"
+    done
+    popd >/dev/null
+}
+
+# Committed .capnp sources are enough. Regenerate C++ with the Cap'n Proto just built,
+# so CI does not need Codeberg and the headers match that compiler.
+if [ -f "$OUT_DIR/cell.capnp" ]; then
+    echo "Generating LStream schemas from committed sources in $OUT_DIR"
+    rm -f "$OUT_DIR"/*.capnp.h "$OUT_DIR"/*.capnp.c++ "$OUT_DIR"/*.capnp.cc
+    compile_schemas
     touch "$STAMP_FILE"
+    echo "LStream schemas generated from committed sources."
     exit 0
 fi
 
@@ -127,17 +144,7 @@ fi
 
 cp "$REPO_DIR"/capnp/*.capnp "$OUT_DIR"/
 
-pushd "$OUT_DIR" >/dev/null
-for f in *.capnp; do
-    echo "Generating $f"
-    "$CAPNP_EXE" compile -I . -o c++ "$f"
-done
-
-for f in *.capnp.c++; do
-    [ -e "$f" ] || continue
-    mv "$f" "${f%.c++}.cc"
-done
-popd >/dev/null
+compile_schemas
 
 echo "$TARGET_REV" > "$STATE_FILE"
 touch "$STAMP_FILE"

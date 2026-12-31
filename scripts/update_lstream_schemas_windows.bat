@@ -55,10 +55,28 @@ if exist "!STAMP_FILE!" if exist "!OUT_DIR!/cell.capnp.cc" (
     exit /b 0
 )
 
-rem The generated schemas are committed. CI must not depend on Codeberg being up.
-if exist "!OUT_DIR!/cell.capnp" if exist "!OUT_DIR!/cell.capnp.cc" (
-    echo Using committed LStream schemas at !OUT_DIR!
+rem Committed .capnp sources are enough. Regenerate C++ with the Cap'n Proto just built.
+if exist "!OUT_DIR!/cell.capnp" (
+    echo Generating LStream schemas from committed sources in !OUT_DIR!
+    del /Q "!OUT_DIR!/*.capnp.h" 2>nul
+    del /Q "!OUT_DIR!/*.capnp.c++" 2>nul
+    del /Q "!OUT_DIR!/*.capnp.cc" 2>nul
+    pushd "!OUT_DIR!"
+    for %%f in (*.capnp) do (
+        echo Generating %%f
+        "!CAPNP_EXE!" compile -I "!OUT_DIR!" -o c++ "%%f"
+        if errorlevel 1 (
+            popd
+            exit /b 1
+        )
+    )
+    for %%f in (*.capnp.c++) do (
+        if exist "%%~nf.cc" del /Q "%%~nf.cc"
+        if exist "%%f" ren "%%f" "%%~nf.cc"
+    )
+    popd
     echo built>"!STAMP_FILE!"
+    echo LStream schemas generated from committed sources.
     exit /b 0
 )
 
